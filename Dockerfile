@@ -96,7 +96,8 @@ FROM alpine:${ALPINE_VERSION} AS production
 
 # Install only what's needed at runtime:
 # - ca-certificates: Required for HTTPS
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
     ca-certificates \
     && rm -rf /var/cache/apk/*
 
