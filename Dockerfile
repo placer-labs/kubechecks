@@ -2,7 +2,7 @@
 
 # Build arguments for versions (read from .tool-versions)
 ARG GOLANG_VERSION=1.27.4
-ARG ALPINE_VERSION=3.23
+ARG ALPINE_VERSION=3.24
 
 # ============================================================================
 # Stage: go-deps
