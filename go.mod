@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
-	github.com/argoproj/argo-cd/gitops-engine/v3 v3.6.2
-	github.com/argoproj/argo-cd/v3 v3.6.2
+	github.com/argoproj/argo-cd/gitops-engine/v3 v3.6.4
+	github.com/argoproj/argo-cd/v3 v3.6.4
 	github.com/aws/aws-sdk-go-v2 v1.47.4
 	github.com/aws/aws-sdk-go-v2/config v1.33.10
 	github.com/aws/aws-sdk-go-v2/service/eks v1.104.3

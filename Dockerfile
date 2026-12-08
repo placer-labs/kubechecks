@@ -2,7 +2,7 @@
 
 # Build arguments for versions (read from .tool-versions)
 ARG GOLANG_VERSION=1.27.4
-ARG ALPINE_VERSION=3.23
+ARG ALPINE_VERSION=3.24
 
 # ============================================================================
 # Stage: go-deps
@@ -96,7 +96,8 @@ FROM alpine:${ALPINE_VERSION} AS production
 
 # Install only what's needed at runtime:
 # - ca-certificates: Required for HTTPS
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
     ca-certificates \
     && rm -rf /var/cache/apk/*
 
