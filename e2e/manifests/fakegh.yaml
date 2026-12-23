@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakegh
+  namespace: e2e
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fakegh
+  template:
+    metadata:
+      labels:
+        app: fakegh
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fakegh
+          image: kubechecks-e2e/fakegh:dev
+          imagePullPolicy: Never
+          args:
+            - -data=/tmp/fakegh
+            - -clone-url=http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakegh
+  namespace: e2e
+spec:
+  selector:
+    app: fakegh
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Published on the host by e2e/kind.yaml, for the tests.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakegh-nodeport
+  namespace: e2e
+spec:
+  type: NodePort
+  selector:
+    app: fakegh
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30080

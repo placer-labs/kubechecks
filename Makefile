@@ -175,6 +175,29 @@ test: ## Run Go tests
 	# TODO: Add proper mutex synchronization and re-enable -race detection
 	go test -v -timeout 60s ./...
 
+# ============================================================================
+# End-to-end tests (kind)
+# ============================================================================
+
+E2E_CLUSTER ?= kubechecks-e2e
+
+.PHONY: e2e e2e-up e2e-test e2e-logs e2e-down
+
+e2e: ## Run the e2e suite on a kind cluster (E2E_KEEP_CLUSTER=1 keeps the cluster)
+	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/run.sh
+
+e2e-up: ## Create/update the e2e kind cluster without running the tests (E2E_SKIP_BUILD=1 reuses images)
+	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/setup.sh
+
+e2e-test: ## Run the e2e tests against a cluster from e2e-up
+	go test -tags e2e -count=1 -timeout 20m -v ./e2e/...
+
+e2e-logs: ## Collect e2e logs and the fake GitHub's recorded calls into e2e/.state/artifacts
+	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/collect.sh
+
+e2e-down: ## Delete the e2e kind cluster
+	kind delete cluster --name $(E2E_CLUSTER)
+
 test-coverage: ## Run Go tests with coverage
 	@echo "==> Running Go tests with coverage..."
 	# Note: -race flag removed (see comment in test target above)

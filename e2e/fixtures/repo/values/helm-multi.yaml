@@ -1,0 +1,2 @@
+# Read by the e2e-helm-multi Application through its $values ref source.
+greeting: hello-from-ref

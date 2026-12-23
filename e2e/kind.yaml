@@ -1,0 +1,14 @@
+# kind cluster for the e2e suite. The NodePorts are published on localhost so
+# the tests reach the fake GitHub and kubechecks without a port-forward, which
+# would not survive the pod being deleted in the shutdown case.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080 # fakegh
+        hostPort: 30080
+        listenAddress: 127.0.0.1
+      - containerPort: 30081 # kubechecks
+        hostPort: 30081
+        listenAddress: 127.0.0.1

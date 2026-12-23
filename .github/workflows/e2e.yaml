@@ -1,0 +1,61 @@
+name: e2e
+on:
+  pull_request:
+    branches:
+      - placer/main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Parse tool versions
+        uses: wistia/parse-tool-versions@fecb17a0772bd6f63716ed4476501da191fdc61d # v1.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GOLANG_TOOL_VERSION }}
+          cache: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v${{ env.HELM_TOOL_VERSION }}
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: kubechecks-e2e
+          config: e2e/kind.yaml
+
+      # Builds and loads the images, installs Argo CD, the fake GitHub and
+      # kubechecks into the cluster above, and runs the tests. The runner is
+      # thrown away, so the cluster is kept for the log collection below.
+      - name: Run e2e tests
+        run: make e2e E2E_KEEP_CLUSTER=1
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-artifacts
+          path: e2e/.state/artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

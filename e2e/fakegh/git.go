@@ -1,0 +1,178 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// gitRepo is a bare repository built with plumbing commands only, so pull
+// requests can be committed without a worktree. Argo CD fetches it over
+// smart HTTP, and the fake GitHub API serves its zipballs and changed files,
+// so what kubechecks downloads and what Argo CD syncs come from the same
+// commits.
+type gitRepo struct {
+	dir string // the bare repository
+
+	mu sync.Mutex // serialises use of the shared index file
+}
+
+var gitEnv = []string{
+	"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@example.com",
+	"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
+	"GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent",
+}
+
+func (g *gitRepo) git(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir", g.dir}, args...)...)
+	cmd.Env = append(os.Environ(), gitEnv...)
+	cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(g.dir, "e2e-index"))
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// initRepo creates a bare repository whose main branch holds the files under src.
+func initRepo(ctx context.Context, dir, src string) (*gitRepo, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	g := &gitRepo{dir: dir}
+	if _, err := g.git(ctx, nil, "init", "--bare", "--quiet", "--initial-branch=main"); err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = b
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read fixtures: %w", err)
+	}
+	if _, err := g.commit(ctx, "", "main", "fixtures", files, nil); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// commit writes files (and removes deletes) on top of parent, a branch or
+// commit, and points branch at the result. An empty parent starts from an
+// empty tree.
+func (g *gitRepo) commit(ctx context.Context, parent, branch, message string, files map[string][]byte, deletes []string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	readTree := []string{"read-tree", "--empty"}
+	if parent != "" {
+		readTree = []string{"read-tree", parent}
+	}
+	if _, err := g.git(ctx, nil, readTree...); err != nil {
+		return "", err
+	}
+
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	for _, p := range paths {
+		blob, err := g.git(ctx, files[p], "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err := g.git(ctx, nil, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+p); err != nil {
+			return "", err
+		}
+	}
+	for _, p := range deletes {
+		if _, err := g.git(ctx, nil, "update-index", "--force-remove", p); err != nil {
+			return "", err
+		}
+	}
+
+	tree, err := g.git(ctx, nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", tree, "-m", message}
+	if parent != "" {
+		args = append(args, "-p", parent)
+	}
+	sha, err := g.git(ctx, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	if _, err := g.git(ctx, nil, "update-ref", "refs/heads/"+branch, sha); err != nil {
+		return "", err
+	}
+	return sha, nil
+}
+
+// merge creates the commit GitHub would report as the pull request's
+// merge_commit_sha: head's tree with base and head as parents. Tests branch
+// from the tip of base, so head's tree is the merged result.
+func (g *gitRepo) merge(ctx context.Context, number int, base, head string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	sha, err := g.git(ctx, nil, "commit-tree", head+"^{tree}", "-p", base, "-p", head, "-m", fmt.Sprintf("Merge pull request #%d", number))
+	if err != nil {
+		return "", err
+	}
+	if _, err := g.git(ctx, nil, "update-ref", fmt.Sprintf("refs/pull/%d/merge", number), sha); err != nil {
+		return "", err
+	}
+	return sha, nil
+}
+
+func (g *gitRepo) changedFiles(ctx context.Context, base, head string) ([]string, error) {
+	out, err := g.git(ctx, nil, "diff", "--name-only", base, head)
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
+}
+
+func (g *gitRepo) revParse(ctx context.Context, rev string) (string, error) {
+	return g.git(ctx, nil, "rev-parse", "--verify", rev+"^{commit}")
+}
+
+// zipball returns what GitHub's zipball endpoint returns: the tree at sha
+// inside a single "<owner>-<repo>-<short sha>/" directory.
+func (g *gitRepo) zipball(ctx context.Context, prefix, sha string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", "--git-dir", g.dir, "archive", "--format=zip", "--prefix="+prefix+"/", sha)
+	cmd.Env = append(os.Environ(), gitEnv...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git archive %s: %w: %s", sha, err, stderr.String())
+	}
+	return stdout.Bytes(), nil
+}
