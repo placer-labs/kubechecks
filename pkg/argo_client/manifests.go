@@ -42,7 +42,7 @@ func (a *ArgoClient) GetManifests(ctx context.Context, name string, app v1alpha1
 		getManifestsDuration.WithLabelValues(name).Observe(duration.Seconds())
 	}()
 
-	contentRefs, refs := preprocessSources(&app, pullRequest)
+	app, contentRefs, refs := sourcesToRender(app, pullRequest)
 
 	var manifests []string
 	for _, source := range contentRefs {
@@ -55,6 +55,17 @@ func (a *ArgoClient) GetManifests(ctx context.Context, name string, app v1alpha1
 
 	getManifestsSuccess.WithLabelValues(name).Inc()
 	return manifests, nil
+}
+
+// sourcesToRender deep-copies app and splits the copy's sources with
+// preprocessSources. Rendering rewrites the sources in place (packageApp
+// replaces $ref value files with paths into the package), and app usually
+// comes from the shared VcsToArgoMap, so rendering the original would
+// corrupt it for every later check.
+func sourcesToRender(app v1alpha1.Application, pullRequest vcs.PullRequest) (v1alpha1.Application, []v1alpha1.ApplicationSource, []v1alpha1.ApplicationSource) {
+	app = *app.DeepCopy()
+	contentRefs, refs := preprocessSources(&app, pullRequest)
+	return app, contentRefs, refs
 }
 
 // preprocessSources splits the content sources from the ref sources, and transforms source refs that point at the pull
