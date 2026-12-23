@@ -131,26 +131,16 @@ func (rm *PersistentRepoManager) Clone(ctx context.Context, cloneUrl, branchName
 		return nil, err
 	}
 
-	tempBranch, err := rm.checkoutForCheck(ctx, pr, branchName)
+	repoCopy, err := rm.checkoutForCheck(ctx, pr, branchName)
 	if err != nil {
 		pr.touch()
 		pr.refCount.Add(-1)
 		return nil, err
 	}
 
-	// Create a copy of the Repo for this specific check
-	repoCopy := &Repo{
-		BranchName:     pr.BranchName,
-		Config:         pr.Config,
-		CloneURL:       pr.CloneURL,
-		Directory:      pr.Directory,
-		TempBranch:     tempBranch,
-		BaseBranchName: branchName,
-	}
-
 	log.Info().
 		Str("url", cloneUrl).
-		Str("temp_branch", tempBranch).
+		Str("temp_branch", repoCopy.TempBranch).
 		Str("base_branch", branchName).
 		Msg("created isolated temp branch for PR check")
 
@@ -185,13 +175,15 @@ func (rm *PersistentRepoManager) acquireRepo(ctx context.Context, cloneURL, base
 }
 
 // checkoutForCheck brings the shared working copy to the latest of
-// branchName and creates a temp branch there for one check.
-func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *PersistentRepo, branchName string) (string, error) {
+// branchName, creates a temp branch there for one check, and returns the
+// check's copy of the repo. The copy is made under pr.mu, since another
+// check may switch pr to its own branch right after.
+func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *PersistentRepo, branchName string) (*Repo, error) {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
 
 	if err := rm.UpdateBaseBranch(ctx, pr, branchName); err != nil {
-		return "", errors.Wrap(err, "failed to update base branch")
+		return nil, errors.Wrap(err, "failed to update base branch")
 	}
 
 	prIdentifier := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -203,9 +195,16 @@ func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *Persi
 
 	tempBranch, err := pr.CreateTempBranch(ctx, prIdentifier, commitSHA)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to create temp branch")
+		return nil, errors.Wrap(err, "failed to create temp branch")
 	}
-	return tempBranch, nil
+	return &Repo{
+		BranchName:     pr.BranchName,
+		Config:         pr.Config,
+		CloneURL:       pr.CloneURL,
+		Directory:      pr.Directory,
+		TempBranch:     tempBranch,
+		BaseBranchName: branchName,
+	}, nil
 }
 
 // GetOrCloneRepo retrieves a cached repo or clones it if not present

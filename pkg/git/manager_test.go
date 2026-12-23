@@ -127,6 +127,7 @@ func TestPersistentConcurrentCloneAndCleanup(t *testing.T) {
 					return
 				}
 				assert.DirExists(t, repo.Directory)
+				assert.Equal(t, branch, repo.BranchName)
 				rm.Release(ctx, repo)
 			}
 		})
