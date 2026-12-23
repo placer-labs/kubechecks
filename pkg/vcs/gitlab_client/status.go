@@ -59,7 +59,7 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 				}
 				return nil
 			}
-			retryErr := backoff.Retry(getStatusFn, configureBackOff())
+			retryErr := backoff.Retry(getStatusFn, backoff.WithContext(configureBackOff(), ctx))
 			if retryErr != nil {
 				log.Debug().Msg("could not find matching pipeline after retries")
 			}
@@ -81,7 +81,7 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 		Str("kubechecks_status", description).
 		Str("gitlab_status", string(status.State)).
 		Msg("gitlab client: updating commit status")
-	_, setErr := c.setCommitStatus(pr.FullName, pr.SHA, status)
+	_, setErr := c.setCommitStatus(ctx, pr.FullName, pr.SHA, status)
 	if setErr != nil {
 		log.Error().Err(setErr).Str("project", pr.FullName).Msg("gitlab client: could not set commit status")
 		return setErr
@@ -103,8 +103,8 @@ func convertState(state pkg.CommitState) gitlab.BuildStateValue {
 	return gitlab.Failed
 }
 
-func (c *Client) setCommitStatus(projectWithNS string, commitSHA string, status *gitlab.SetCommitStatusOptions) (*gitlab.CommitStatus, error) {
-	commitStatus, _, err := c.c.Commits.SetCommitStatus(projectWithNS, commitSHA, status)
+func (c *Client) setCommitStatus(ctx context.Context, projectWithNS string, commitSHA string, status *gitlab.SetCommitStatusOptions) (*gitlab.CommitStatus, error) {
+	commitStatus, _, err := c.c.Commits.SetCommitStatus(projectWithNS, commitSHA, status, gitlab.WithContext(ctx))
 	return commitStatus, err
 }
 

@@ -404,7 +404,8 @@ func TestClient_checkMRReadiness(t *testing.T) {
 			defer server.Close()
 
 			// Create a GitLab client pointing to the test server
-			glClient, err := gitlab.NewClient("test-token", gitlab.WithBaseURL(server.URL+"/api/v4"))
+			// no retries: the 5xx cases would otherwise back off for seconds each
+			glClient, err := gitlab.NewClient("test-token", gitlab.WithBaseURL(server.URL+"/api/v4"), gitlab.WithCustomRetryMax(0))
 			require.NoError(t, err, "Failed to create GitLab client")
 
 			// Wrap in our Client struct
@@ -615,7 +616,7 @@ func TestParseHook_ForkMergeRequestCommentIsGated(t *testing.T) {
 
 func TestClient_LoadHook_ForkUsesHeadSHA(t *testing.T) {
 	projects := new(gitlabMocks.MockProjectsServices)
-	projects.On("GetProject", "upstream/repo", mock.Anything).Return(&gitlab.Project{
+	projects.On("GetProject", "upstream/repo", mock.Anything, mock.Anything).Return(&gitlab.Project{
 		Name:              "repo",
 		PathWithNamespace: "upstream/repo",
 		HTTPURLToRepo:     "https://gitlab.com/upstream/repo.git",
