@@ -1,4 +1,4 @@
-golang 1.27.4
+golang 1.27.5
 golangci-lint 2.13.0
 helm 3.16.3
 helm-cr 1.6.1
