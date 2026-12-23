@@ -3,6 +3,7 @@ package appdir
 import (
 	"io/fs"
 	"path/filepath"
+	"sync"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/rs/zerolog/log"
@@ -10,8 +11,14 @@ import (
 	"github.com/zapier/kubechecks/pkg/kustomize"
 )
 
+// VcsToArgoMap maps repositories to the Argo CD Applications and
+// ApplicationSets that use them. The app watchers update it from informer
+// callbacks while checks read it, so every access goes through mu, which is
+// shared by all copies of the value. Readers get deep copies, so they can keep
+// using what they got after the lock is released.
 type VcsToArgoMap struct {
 	username        string
+	mu              *sync.RWMutex
 	appDirByRepo    map[pkg.RepoURL]*AppDirectory
 	appSetDirByRepo map[pkg.RepoURL]*AppSetDirectory
 }
@@ -19,46 +26,81 @@ type VcsToArgoMap struct {
 func NewVcsToArgoMap(vcsUsername string) VcsToArgoMap {
 	return VcsToArgoMap{
 		username:        vcsUsername,
+		mu:              &sync.RWMutex{},
 		appDirByRepo:    make(map[pkg.RepoURL]*AppDirectory),
 		appSetDirByRepo: make(map[pkg.RepoURL]*AppSetDirectory),
 	}
 }
 
-func (v2a VcsToArgoMap) GetMap() map[pkg.RepoURL]*AppDirectory {
-	return v2a.appDirByRepo
+// RepoCount returns the number of repositories with Applications.
+func (v2a VcsToArgoMap) RepoCount() int {
+	v2a.mu.RLock()
+	defer v2a.mu.RUnlock()
+	return len(v2a.appDirByRepo)
 }
 
-func (v2a VcsToArgoMap) GetAppSetMap() map[pkg.RepoURL]*AppSetDirectory {
-	return v2a.appSetDirByRepo
+// AppSetRepoCount returns the number of repositories with ApplicationSets.
+func (v2a VcsToArgoMap) AppSetRepoCount() int {
+	v2a.mu.RLock()
+	defer v2a.mu.RUnlock()
+	return len(v2a.appSetDirByRepo)
 }
 
-func (v2a VcsToArgoMap) GetAppsInRepo(repoCloneUrl string) *AppDirectory {
+func normalizeRepoURL(repoCloneUrl string) pkg.RepoURL {
 	repoUrl, _, err := pkg.NormalizeRepoUrl(repoCloneUrl)
 	if err != nil {
 		log.Warn().Err(err).Msgf("failed to parse %s", repoCloneUrl)
 	}
+	return repoUrl
+}
 
+// GetAppsInRepo returns a copy of the AppDirectory for the repository, or an
+// empty one if no Application uses it.
+func (v2a VcsToArgoMap) GetAppsInRepo(repoCloneUrl string) *AppDirectory {
+	repoUrl := normalizeRepoURL(repoCloneUrl)
+
+	v2a.mu.RLock()
+	defer v2a.mu.RUnlock()
+	if appdir := v2a.appDirByRepo[repoUrl]; appdir != nil {
+		return appdir.clone()
+	}
+	return NewAppDirectory()
+}
+
+// GetAppSetsInRepo returns a copy of the AppSetDirectory for the repository,
+// or an empty one if no ApplicationSet uses it.
+func (v2a VcsToArgoMap) GetAppSetsInRepo(repoCloneUrl string) *AppSetDirectory {
+	repoUrl := normalizeRepoURL(repoCloneUrl)
+
+	v2a.mu.RLock()
+	defer v2a.mu.RUnlock()
+	if appSetDir := v2a.appSetDirByRepo[repoUrl]; appSetDir != nil {
+		return appSetDir.clone()
+	}
+	return NewAppSetDirectory()
+}
+
+// appsInRepoLocked returns the live AppDirectory for the repository, creating
+// it if needed. The caller must hold the write lock.
+func (v2a VcsToArgoMap) appsInRepoLocked(repoCloneUrl string) *AppDirectory {
+	repoUrl := normalizeRepoURL(repoCloneUrl)
 	appdir := v2a.appDirByRepo[repoUrl]
 	if appdir == nil {
 		appdir = NewAppDirectory()
 		v2a.appDirByRepo[repoUrl] = appdir
 	}
-
 	return appdir
 }
 
-// GetAppSetsInRepo returns AppSetDirectory for the specified repository URL.
-func (v2a VcsToArgoMap) GetAppSetsInRepo(repoCloneUrl string) *AppSetDirectory {
-	repoUrl, _, err := pkg.NormalizeRepoUrl(repoCloneUrl)
-	if err != nil {
-		log.Warn().Err(err).Msgf("failed to parse %s", repoCloneUrl)
-	}
+// appSetsInRepoLocked returns the live AppSetDirectory for the repository,
+// creating it if needed. The caller must hold the write lock.
+func (v2a VcsToArgoMap) appSetsInRepoLocked(repoCloneUrl string) *AppSetDirectory {
+	repoUrl := normalizeRepoURL(repoCloneUrl)
 	appSetDir := v2a.appSetDirByRepo[repoUrl]
 	if appSetDir == nil {
 		appSetDir = NewAppSetDirectory()
 		v2a.appSetDirByRepo[repoUrl] = appSetDir
 	}
-
 	return appSetDir
 }
 
@@ -91,23 +133,25 @@ func (v2a VcsToArgoMap) WalkKustomizeApps(cloneURL string, rootFS fs.FS) *AppDir
 func (v2a VcsToArgoMap) processApp(app v1alpha1.Application, fn func(*AppDirectory)) {
 
 	if src := app.Spec.Source; src != nil {
-		appDirectory := v2a.GetAppsInRepo(src.RepoURL)
-		fn(appDirectory)
+		fn(v2a.appsInRepoLocked(src.RepoURL))
 	}
 
 	for _, src := range app.Spec.Sources {
-		appDirectory := v2a.GetAppsInRepo(src.RepoURL)
-		fn(appDirectory)
+		fn(v2a.appsInRepoLocked(src.RepoURL))
 	}
 }
 
 func (v2a VcsToArgoMap) AddApp(app *v1alpha1.Application) {
+	v2a.mu.Lock()
+	defer v2a.mu.Unlock()
 	v2a.processApp(*app, func(directory *AppDirectory) {
 		directory.AddApp(*app)
 	})
 }
 
 func (v2a VcsToArgoMap) UpdateApp(old *v1alpha1.Application, new *v1alpha1.Application) {
+	v2a.mu.Lock()
+	defer v2a.mu.Unlock()
 	v2a.processApp(*old, func(directory *AppDirectory) {
 		directory.RemoveApp(*old)
 	})
@@ -118,12 +162,17 @@ func (v2a VcsToArgoMap) UpdateApp(old *v1alpha1.Application, new *v1alpha1.Appli
 }
 
 func (v2a VcsToArgoMap) DeleteApp(app *v1alpha1.Application) {
+	v2a.mu.Lock()
+	defer v2a.mu.Unlock()
 	v2a.processApp(*app, func(directory *AppDirectory) {
 		directory.RemoveApp(*app)
 	})
 }
 
 func (v2a VcsToArgoMap) GetVcsRepos() []string {
+	v2a.mu.RLock()
+	defer v2a.mu.RUnlock()
+
 	var repos []string
 
 	for key := range v2a.appDirByRepo {
@@ -136,34 +185,43 @@ func (v2a VcsToArgoMap) GetVcsRepos() []string {
 }
 
 func (v2a VcsToArgoMap) AddAppSet(app *v1alpha1.ApplicationSet) {
+	v2a.mu.Lock()
+	defer v2a.mu.Unlock()
+
 	if app.Spec.Template.Spec.GetSource().RepoURL == "" {
 		log.Warn().Msgf("%s/%s: no source, skipping", app.Namespace, app.Name)
 		return
 	}
 
-	appSetDirectory := v2a.GetAppSetsInRepo(app.Spec.Template.Spec.GetSource().RepoURL)
+	appSetDirectory := v2a.appSetsInRepoLocked(app.Spec.Template.Spec.GetSource().RepoURL)
 	appSetDirectory.ProcessAppSet(*app)
 }
 
 func (v2a VcsToArgoMap) UpdateAppSet(old *v1alpha1.ApplicationSet, new *v1alpha1.ApplicationSet) {
+	v2a.mu.Lock()
+	defer v2a.mu.Unlock()
+
 	if new.Spec.Template.Spec.GetSource().RepoURL == "" {
 		log.Warn().Msgf("%s/%s: no source, skipping", new.Namespace, new.Name)
 		return
 	}
 
-	oldAppDirectory := v2a.GetAppSetsInRepo(old.Spec.Template.Spec.GetSource().RepoURL)
+	oldAppDirectory := v2a.appSetsInRepoLocked(old.Spec.Template.Spec.GetSource().RepoURL)
 	oldAppDirectory.RemoveAppSet(*old)
 
-	appSetDirectory := v2a.GetAppSetsInRepo(new.Spec.Template.Spec.GetSource().RepoURL)
+	appSetDirectory := v2a.appSetsInRepoLocked(new.Spec.Template.Spec.GetSource().RepoURL)
 	appSetDirectory.ProcessAppSet(*new)
 }
 
 func (v2a VcsToArgoMap) DeleteAppSet(app *v1alpha1.ApplicationSet) {
+	v2a.mu.Lock()
+	defer v2a.mu.Unlock()
+
 	if app.Spec.Template.Spec.GetSource().RepoURL == "" {
 		log.Warn().Msgf("%s/%s: no source, skipping", app.Namespace, app.Name)
 		return
 	}
 
-	appSetDirectory := v2a.GetAppSetsInRepo(app.Spec.Template.Spec.GetSource().RepoURL)
+	appSetDirectory := v2a.appSetsInRepoLocked(app.Spec.Template.Spec.GetSource().RepoURL)
 	appSetDirectory.RemoveAppSet(*app)
 }

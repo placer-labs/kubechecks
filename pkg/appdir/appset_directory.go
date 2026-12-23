@@ -51,6 +51,22 @@ func NewAppSetDirectory() *AppSetDirectory {
 	}
 }
 
+// clone returns a deep copy, including the ApplicationSets, so callers can
+// read and modify it without affecting d.
+func (d *AppSetDirectory) clone() *AppSetDirectory {
+	appSets := make(map[string]v1alpha1.ApplicationSet, len(d.appSetsMap))
+	for name, appSet := range d.appSetsMap {
+		appSets[name] = *appSet.DeepCopy()
+	}
+	return &AppSetDirectory{
+		appSetDirs:         cloneLists(d.appSetDirs),
+		appSetFiles:        cloneLists(d.appSetFiles),
+		appSetsMap:         appSets,
+		appSetDirPatterns:  cloneLists(d.appSetDirPatterns),
+		appSetFilePatterns: cloneLists(d.appSetFilePatterns),
+	}
+}
+
 func (d *AppSetDirectory) Count() int {
 	return len(d.appSetsMap)
 }
