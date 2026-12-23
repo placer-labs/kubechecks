@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -1000,4 +1001,71 @@ spec:
 			}
 		})
 	}
+}
+
+// TestSourcesToRender_RenderingDoesNotMutateApp renders the same Application
+// twice, as two checks of the same app would. packageApp rewrites $ref value
+// files in place, so without a copy the first render corrupted the
+// Application held in VcsToArgoMap and the second one failed.
+func TestSourcesToRender_RenderingDoesNotMutateApp(t *testing.T) {
+	ctx := context.Background()
+	pullRequest := vcs.PullRequest{
+		CloneURL: "git@github.com:testuser/testrepo.git",
+		BaseRef:  "main",
+		HeadRef:  "update-code",
+	}
+	valueFiles := []string{"./values.yaml", "$staging/base.yaml"}
+	app := v1alpha1.Application{
+		Spec: v1alpha1.ApplicationSpec{
+			Sources: []v1alpha1.ApplicationSource{
+				{
+					RepoURL:        "git@github.com:testuser/testrepo.git",
+					Path:           "app1/",
+					TargetRevision: "main",
+					Helm:           &v1alpha1.ApplicationSourceHelm{ValueFiles: slices.Clone(valueFiles)},
+				},
+				{
+					Ref:            "staging",
+					RepoURL:        "git@github.com:testuser/otherrepo.git",
+					TargetRevision: "main",
+				},
+			},
+		},
+	}
+
+	repoDirs, _ := createTestRepos(t,
+		map[repoTarget]set[string]{
+			{"git@github.com:testuser/testrepo.git", "main"}:  newSet[string]("app1/values.yaml"),
+			{"git@github.com:testuser/otherrepo.git", "main"}: newSet[string]("base.yaml"),
+		},
+		map[repoTarget]map[string]string{
+			{"git@github.com:testuser/testrepo.git", "main"}: {
+				"app1/Chart.yaml": "apiVersion: v2\nname: test-chart\nversion: 1.0.0",
+			},
+		},
+	)
+	getRepo := func(ctx context.Context, cloneURL, branchName string) (*git.Repo, error) {
+		repo, ok := repoDirs[hash(t, repoTarget{cloneURL, branchName})]
+		if !ok {
+			return nil, errors.New("repo not found")
+		}
+		return repo, nil
+	}
+
+	for render := range 2 {
+		_, sources, refs := sourcesToRender(app, pullRequest)
+		require.Len(t, sources, 1)
+		source := sources[0]
+
+		repo, err := getRepo(ctx, source.RepoURL, source.TargetRevision)
+		require.NoError(t, err)
+
+		path, err := packageApp(ctx, source, refs, repo, getRepo)
+		require.NoError(t, err, "render %d", render+1)
+		assert.FileExists(t, filepath.Join(path, ".refs/staging/base.yaml"), "render %d", render+1)
+		// The render itself still sees the rewritten value file paths.
+		assert.NotEqual(t, valueFiles, source.Helm.ValueFiles, "render %d", render+1)
+	}
+
+	assert.Equal(t, valueFiles, app.Spec.Sources[0].Helm.ValueFiles, "the original Application must not change")
 }
