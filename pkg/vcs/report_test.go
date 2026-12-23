@@ -45,3 +45,13 @@ func TestStateEmojiCoversEveryState(t *testing.T) {
 	assert.Empty(t, StateEmoji(pkg.StateNone))
 	assert.Equal(t, defaultEmoji, StateEmoji(pkg.StatePanic+1))
 }
+
+func TestWithReportMarker(t *testing.T) {
+	notice := WithReportMarker("prod", "⚠️ queue full")
+	assert.True(t, IsOwnReport("bot", notice, "bot", "prod"))
+	assert.False(t, IsOwnReport("bot", notice, "bot", "staging"))
+	assert.Contains(t, notice, "⚠️ queue full")
+
+	report := "## Kubechecks prod Report\n..."
+	assert.Equal(t, report, WithReportMarker("prod", report))
+}

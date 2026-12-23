@@ -315,3 +315,24 @@ func TestUpdateMessage_TrimsOnRuneBoundary(t *testing.T) {
 	assert.True(t, utf8.ValidString(trimmed))
 	assert.Equal(t, strings.Repeat("x", MaxCommentLength-2), trimmed)
 }
+
+// If the bot's login could not be looked up, reports are matched by marker
+// alone rather than never matched at all.
+func TestTidyOutdatedComments_UnknownLoginFallsBackToMarker(t *testing.T) {
+	report := botComment(1, "my-app[bot]")
+	report.Body = github.Ptr("## Kubechecks prod Report\n...")
+	issues := &fakeCommentList{pages: [][]*github.IssueComment{{report, botComment(2, "my-app[bot]")}}}
+	gql := &graphqlRecorder{}
+
+	c := &Client{
+		googleClient:   &GClient{Issues: issues},
+		shurcoolClient: gql.serve(t),
+		username:       "kubechecks",
+		loginUnknown:   true,
+		cfg:            config.ServerConfig{Identifier: "prod"},
+	}
+
+	require.NoError(t, c.TidyOutdatedComments(context.Background(), testPR))
+
+	assert.Equal(t, []string{"IC_1"}, gql.mutated)
+}

@@ -373,6 +373,7 @@ func (ce *CheckEvent) reportShutdown(ctx context.Context) {
 
 	message := fmt.Sprintf("⚠️ Kubechecks restarted while this check was running, so it did not finish.\n\n"+
 		"Please re-trigger it by commenting `%s`.", ce.ctr.Config.ReplanCommentMessage)
+	message = vcs.WithReportMarker(ce.ctr.Config.Identifier, message)
 	var err error
 	if ce.vcsNote != nil {
 		err = ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, ce.vcsNote.NoteID, []string{message})

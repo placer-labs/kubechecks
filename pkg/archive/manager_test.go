@@ -218,3 +218,22 @@ func TestCloneReusesValidatedArchiveURL(t *testing.T) {
 	_, stillCached := m.validatedURLs.Load(validatedKey(pr))
 	assert.False(t, stillCached)
 }
+
+// Notices carry this instance's report marker so the next run tidies them away.
+func TestNoticesCarryTheReportMarker(t *testing.T) {
+	pr := vcs.PullRequest{FullName: "org/repo", CheckID: 42, BaseRef: "main"}
+	mockClient := vcsmocks.NewMockClient(t)
+	var posted []string
+	mockClient.On("PostMessage", mock.Anything, pr, mock.AnythingOfType("string")).
+		Run(func(args mock.Arguments) { posted = append(posted, args.String(2)) }).
+		Return(nil, nil)
+
+	m := &Manager{vcsClient: mockClient, cfg: config.ServerConfig{Identifier: "prod"}}
+	require.NoError(t, m.PostConflictMessage(context.Background(), pr))
+	require.NoError(t, m.PostArchiveErrorMessage(context.Background(), pr, errors.New("boom")))
+
+	require.Len(t, posted, 2)
+	for _, body := range posted {
+		assert.True(t, vcs.IsOwnReport("bot", body, "bot", "prod"), body)
+	}
+}

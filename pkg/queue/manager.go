@@ -306,7 +306,7 @@ func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest
 			"Please re-trigger by commenting `%s`.",
 			request.Container.Config.ReplanCommentMessage)
 
-		if _, err := request.Container.VcsClient.PostMessage(ctx, request.PullRequest, message); err != nil {
+		if _, err := request.Container.VcsClient.PostMessage(ctx, request.PullRequest, vcs.WithReportMarker(request.Container.Config.Identifier, message)); err != nil {
 			log.Error().
 				Err(err).
 				Caller().

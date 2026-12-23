@@ -97,7 +97,7 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 			h.ctr.Config.ReplanCommentMessage)
 		postCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if _, postErr := h.ctr.VcsClient.PostMessage(postCtx, pr, message); postErr != nil {
+		if _, postErr := h.ctr.VcsClient.PostMessage(postCtx, pr, vcs.WithReportMarker(h.ctr.Config.Identifier, message)); postErr != nil {
 			log.Error().
 				Err(postErr).
 				Str("repo", pr.CloneURL).
@@ -119,7 +119,7 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 			h.ctr.Config.ReplanCommentMessage)
 
 		// Post message to VCS (non-blocking, best effort)
-		if _, postErr := h.ctr.VcsClient.PostMessage(ctx, pr, message); postErr != nil {
+		if _, postErr := h.ctr.VcsClient.PostMessage(ctx, pr, vcs.WithReportMarker(h.ctr.Config.Identifier, message)); postErr != nil {
 			log.Error().
 				Err(postErr).
 				Str("repo", pr.CloneURL).

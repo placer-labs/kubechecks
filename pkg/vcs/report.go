@@ -21,6 +21,17 @@ func IsOwnReport(author, body, botUsername, identifier string) bool {
 	return strings.EqualFold(author, botUsername) && strings.Contains(body, ReportMarker(identifier))
 }
 
+// WithReportMarker returns body carrying the identifier's marker, adding it as
+// a hidden HTML comment if absent. Every comment the bot posts then counts as a
+// report of this instance, so notices such as "queue full" are tidied too.
+func WithReportMarker(identifier, body string) string {
+	marker := ReportMarker(identifier)
+	if strings.Contains(body, marker) {
+		return body
+	}
+	return fmt.Sprintf("<!-- %s -->\n%s", marker, body)
+}
+
 var stateEmoji = map[pkg.CommitState]string{
 	pkg.StateNone:    "",
 	pkg.StateSkip:    ":fast_forward:",

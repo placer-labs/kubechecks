@@ -91,6 +91,9 @@ func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID i
 }
 
 func (c *Client) isOwnComment(comment *github.IssueComment) bool {
+	if c.loginUnknown {
+		return strings.Contains(comment.GetBody(), vcs.ReportMarker(c.cfg.Identifier))
+	}
 	return vcs.IsOwnReport(comment.GetUser().GetLogin(), comment.GetBody(), c.username, c.cfg.Identifier)
 }
 

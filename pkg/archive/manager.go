@@ -194,7 +194,7 @@ func (m *Manager) PostConflictMessage(ctx context.Context, pr vcs.PullRequest) e
 		m.cfg.ReplanCommentMessage,
 	)
 
-	_, err := m.vcsClient.PostMessage(ctx, pr, message)
+	_, err := m.vcsClient.PostMessage(ctx, pr, vcs.WithReportMarker(m.cfg.Identifier, message))
 	if err != nil {
 		return errors.Wrap(err, "failed to post conflict message")
 	}
@@ -326,7 +326,7 @@ func (m *Manager) PostArchiveErrorMessage(ctx context.Context, pr vcs.PullReques
 		defer cancel()
 	}
 
-	_, err := m.vcsClient.PostMessage(postCtx, pr, message)
+	_, err := m.vcsClient.PostMessage(postCtx, pr, vcs.WithReportMarker(m.cfg.Identifier, message))
 	if err != nil {
 		return errors.Wrap(err, "failed to post archive error message")
 	}
