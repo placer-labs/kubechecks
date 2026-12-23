@@ -22,7 +22,38 @@ import (
 type gitRepo struct {
 	dir string // the bare repository
 
-	mu sync.Mutex // serialises use of the shared index file
+	mu sync.Mutex // serialises use of the shared index file and the maps
+
+	// Every branch and commit the fake created. Requests name refs and
+	// commits; they are looked up here and only the stored values are passed
+	// to git, so nothing a request sends ever becomes a git argument.
+	branches map[string]string // name -> commit
+	commits  map[string]string // commit -> commit
+}
+
+// lookup returns the commit for a branch or commit the fake created.
+func (g *gitRepo) lookup(rev string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if sha, ok := g.branches[rev]; ok {
+		return sha, nil
+	}
+	if sha, ok := g.commits[rev]; ok {
+		return sha, nil
+	}
+	return "", fmt.Errorf("unknown branch or commit %q", rev)
+}
+
+// setRef points ref at sha and records the commit. The caller holds mu.
+func (g *gitRepo) setRef(ctx context.Context, ref, sha string) error {
+	if _, err := g.git(ctx, nil, "update-ref", ref, sha); err != nil {
+		return err
+	}
+	g.commits[sha] = sha
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		g.branches[branch] = sha
+	}
+	return nil
 }
 
 var gitEnv = []string{
@@ -83,7 +114,7 @@ func initRepo(ctx context.Context, dir, src string, branches ...string) (*gitRep
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	g := &gitRepo{dir: dir}
+	g := &gitRepo{dir: dir, branches: map[string]string{}, commits: map[string]string{}}
 	if _, err := g.git(ctx, nil, "init", "--bare", "--quiet", "--initial-branch=main"); err != nil {
 		return nil, err
 	}
@@ -110,25 +141,25 @@ func initRepo(ctx context.Context, dir, src string, branches ...string) (*gitRep
 	if err != nil {
 		return nil, err
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	for _, b := range branches {
-		if _, err := g.git(ctx, nil, "update-ref", "refs/heads/"+b, sha); err != nil {
+		if err := validRef(b); err != nil {
+			return nil, err
+		}
+		if err := g.setRef(ctx, "refs/heads/"+b, sha); err != nil {
 			return nil, err
 		}
 	}
 	return g, nil
 }
 
-// commit writes files (and removes deletes) on top of parent, a branch or
-// commit, and points branch at the result. An empty parent starts from an
-// empty tree.
+// commit writes files (and removes deletes) on top of parent, a commit from
+// lookup, and points branch at the result. An empty parent starts from an
+// empty tree. Paths and the message go to git on stdin, not as arguments.
 func (g *gitRepo) commit(ctx context.Context, parent, branch, message string, files map[string][]byte, deletes []string) (string, error) {
 	if err := validRef(branch); err != nil {
 		return "", err
-	}
-	if parent != "" {
-		if err := validSHA(parent); err != nil {
-			return "", err
-		}
 	}
 	for p := range files {
 		if err := validPath(p); err != nil {
@@ -157,17 +188,20 @@ func (g *gitRepo) commit(ctx context.Context, parent, branch, message string, fi
 		paths = append(paths, p)
 	}
 	slices.Sort(paths)
+	var index bytes.Buffer
 	for _, p := range paths {
 		blob, err := g.git(ctx, files[p], "hash-object", "-w", "--stdin")
 		if err != nil {
 			return "", err
 		}
-		if _, err := g.git(ctx, nil, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+p); err != nil {
-			return "", err
-		}
+		fmt.Fprintf(&index, "100644 blob %s\t%s\n", blob, p)
 	}
 	for _, p := range deletes {
-		if _, err := g.git(ctx, nil, "update-index", "--force-remove", p); err != nil {
+		// Mode 0 removes the path from the index.
+		fmt.Fprintf(&index, "0 %s\t%s\n", strings.Repeat("0", 40), p)
+	}
+	if index.Len() > 0 {
+		if _, err := g.git(ctx, index.Bytes(), "update-index", "--index-info"); err != nil {
 			return "", err
 		}
 	}
@@ -176,15 +210,15 @@ func (g *gitRepo) commit(ctx context.Context, parent, branch, message string, fi
 	if err != nil {
 		return "", err
 	}
-	args := []string{"commit-tree", tree, "-m", message}
+	args := []string{"commit-tree", tree}
 	if parent != "" {
 		args = append(args, "-p", parent)
 	}
-	sha, err := g.git(ctx, nil, args...)
+	sha, err := g.git(ctx, []byte(message), args...)
 	if err != nil {
 		return "", err
 	}
-	if _, err := g.git(ctx, nil, "update-ref", "refs/heads/"+branch, sha); err != nil {
+	if err := g.setRef(ctx, "refs/heads/"+branch, sha); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -197,11 +231,11 @@ func (g *gitRepo) merge(ctx context.Context, number int, base, head string) (str
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	sha, err := g.git(ctx, nil, "commit-tree", head+"^{tree}", "-p", base, "-p", head, "-m", fmt.Sprintf("Merge pull request #%d", number))
+	sha, err := g.git(ctx, fmt.Appendf(nil, "Merge pull request #%d", number), "commit-tree", head+"^{tree}", "-p", base, "-p", head)
 	if err != nil {
 		return "", err
 	}
-	if _, err := g.git(ctx, nil, "update-ref", fmt.Sprintf("refs/pull/%d/merge", number), sha); err != nil {
+	if err := g.setRef(ctx, fmt.Sprintf("refs/pull/%d/merge", number), sha); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -218,20 +252,18 @@ func (g *gitRepo) changedFiles(ctx context.Context, base, head string) ([]string
 	return strings.Split(out, "\n"), nil
 }
 
-func (g *gitRepo) revParse(ctx context.Context, rev string) (string, error) {
-	if err := validRef(rev); err != nil {
-		return "", err
-	}
-	return g.git(ctx, nil, "rev-parse", "--verify", rev+"^{commit}")
-}
-
-// zipball returns what GitHub's zipball endpoint returns: the tree at sha
-// inside a single "<owner>-<repo>-<short sha>/" directory.
-func (g *gitRepo) zipball(ctx context.Context, prefix, sha string) ([]byte, error) {
-	if err := validSHA(sha); err != nil {
+// zipball returns what GitHub's zipball endpoint returns: the tree at rev, a
+// commit from lookup, inside a single "<name>-<short sha>/" directory.
+func (g *gitRepo) zipball(ctx context.Context, name, rev string) ([]byte, error) {
+	sha, err := g.lookup(rev)
+	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "git", "--git-dir", g.dir, "archive", "--format=zip", "--prefix="+prefix+"/", sha)
+	return g.archive(ctx, fmt.Sprintf("--prefix=%s-%s/", name, sha[:7]), sha)
+}
+
+func (g *gitRepo) archive(ctx context.Context, prefix, sha string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", "--git-dir", g.dir, "archive", "--format=zip", prefix, sha)
 	cmd.Env = append(os.Environ(), gitEnv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

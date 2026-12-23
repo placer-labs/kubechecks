@@ -319,11 +319,11 @@ func (s *server) getZipball(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if _, err := s.fixtures.revParse(r.Context(), sha); err != nil {
+	if _, err := s.fixtures.lookup(sha); err != nil {
 		notFound(w)
 		return
 	}
-	zip, err := s.fixtures.zipball(r.Context(), fmt.Sprintf("%s-%s-%s", s.owner, s.repo, sha[:7]), sha)
+	zip, err := s.fixtures.zipball(r.Context(), s.owner+"-"+s.repo, sha)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -548,9 +548,9 @@ func (s *server) openPull(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest, error) {
-	if req.Branch == "" {
-		req.Branch = fmt.Sprintf("e2e/pr-%d", req.Number)
-	}
+	// The head branch is always named after the PR number, so no request
+	// text becomes a git ref.
+	req.Branch = fmt.Sprintf("e2e/pr-%d", req.Number)
 	if req.Base == "" {
 		req.Base = "main"
 	}
@@ -559,7 +559,7 @@ func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest
 		files[p] = []byte(c)
 	}
 
-	base, err := s.fixtures.revParse(ctx, req.Base)
+	base, err := s.fixtures.lookup(req.Base)
 	if err != nil {
 		return nil, err
 	}
