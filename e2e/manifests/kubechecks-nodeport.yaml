@@ -1,0 +1,16 @@
+# Published on the host by e2e/kind.yaml, so the tests can deliver webhooks.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubechecks-nodeport
+  namespace: kubechecks
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: kubechecks
+    app.kubernetes.io/instance: kubechecks
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      nodePort: 30081

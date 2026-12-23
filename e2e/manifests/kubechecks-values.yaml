@@ -1,0 +1,62 @@
+# Values for installing charts/kubechecks into the e2e kind cluster.
+# e2e/scripts/setup.sh adds the image tag and, through --set, the secrets
+# (VCS token, webhook secret, Argo CD token) it generates for each cluster.
+argocd:
+  namespace: argocd
+  # kind's CNI enforces NetworkPolicy and Argo CD's install puts one on the
+  # repo-server, so kubechecks has to be let in.
+  networkPolicy:
+    create: true
+    # The chart's default names the port "repo-server", as the argo-cd Helm
+    # chart does. Argo CD's install.yaml leaves the port unnamed, so a named
+    # port matches nothing and the policy admits no traffic.
+    port: 8081
+
+configMap:
+  create: true
+  env:
+    GRPC_ENFORCE_ALPN_ENABLED: "false"
+    KUBECHECKS_LOG_LEVEL: debug
+    KUBECHECKS_IDENTIFIER: e2e
+    KUBECHECKS_VCS_TYPE: github
+    # GitHub Enterprise style: both URLs set, API under /api/v3/.
+    KUBECHECKS_VCS_BASE_URL: http://fakegh.e2e.svc.cluster.local/api/v3/
+    KUBECHECKS_VCS_UPLOAD_URL: http://fakegh.e2e.svc.cluster.local/api/uploads/
+    KUBECHECKS_VCS_USERNAME: kubechecks-e2e
+    KUBECHECKS_VCS_EMAIL: kubechecks-e2e@example.com
+    KUBECHECKS_ARGOCD_API_SERVER_ADDR: argocd-server.argocd.svc.cluster.local:443
+    KUBECHECKS_ARGOCD_API_INSECURE: "true"
+    KUBECHECKS_ARGOCD_API_NAMESPACE: argocd
+    KUBECHECKS_ARGOCD_REPOSITORY_ENDPOINT: argocd-repo-server.argocd.svc.cluster.local:8081
+    KUBECHECKS_MONITOR_ALL_APPLICATIONS: "true"
+    KUBECHECKS_TIDY_OUTDATED_COMMENTS_MODE: hide
+    # Keep the suite hermetic: kubeconform's default schemas and kubepug's
+    # data are fetched from the internet. Conftest runs a mounted policy.
+    KUBECHECKS_ENABLE_KUBECONFORM: "false"
+    KUBECHECKS_ENABLE_PREUPGRADE: "false"
+    KUBECHECKS_ENABLE_CONFTEST: "true"
+    KUBECHECKS_POLICIES_LOCATION: /policies
+    KUBECHECKS_FALLBACK_K8S_VERSION: "1.30.0"
+
+secrets:
+  create: true
+
+deployment:
+  image:
+    name: kubechecks-e2e/kubechecks
+    tag: dev
+    pullPolicy: Never
+  resources:
+    limits:
+      memory: 1Gi
+    requests:
+      memory: 128Mi
+      cpu: 50m
+  volumes:
+    - name: policies
+      configMap:
+        name: kubechecks-e2e-policies
+  volumeMounts:
+    - name: policies
+      mountPath: /policies
+      readOnly: true

@@ -45,6 +45,11 @@ jobs:
       with:
         languages: ${{ matrix.language }}
         build-mode: ${{ matrix.build-mode }}
+        # e2e/ is test infrastructure (a fake GitHub API driven only by the
+        # e2e tests inside a kind cluster), not shipped code.
+        config: |
+          paths-ignore:
+            - e2e/**
 
     - if: matrix.build-mode == 'manual'
       run: |
