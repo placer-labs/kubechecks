@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,4 +80,27 @@ func TestUpdateMessage(t *testing.T) {
 
 		assert.Len(t, notes.updated[42], MaxCommentLength)
 	})
+}
+
+// An oversized report is cut inside the OUTDATED section, on a rune boundary,
+// so the section still closes.
+func TestOutdatedNoteBodyKeepsWrapper(t *testing.T) {
+	short := outdatedNoteBody("prod", "## Kubechecks prod Report\nall good")
+	assert.Contains(t, short, "<summary><i>OUTDATED: Kubechecks prod Report</i></summary>")
+	assert.Contains(t, short, "all good\n</details>")
+
+	long := outdatedNoteBody("prod", strings.Repeat("🚀", MaxCommentLength/4+1))
+	assert.LessOrEqual(t, len(long), MaxCommentLength)
+	assert.True(t, utf8.ValidString(long))
+	assert.Contains(t, long, "🚀\n</details>")
+}
+
+func TestUpdateMessageTrimsOnRuneBoundary(t *testing.T) {
+	notes := &fakeNotes{}
+	c := &Client{c: &GLClient{Notes: notes}}
+
+	body := strings.Repeat("x", MaxCommentLength-1) + "🚀"
+	require.NoError(t, c.UpdateMessage(context.Background(), vcs.PullRequest{}, 1, []string{body}))
+
+	assert.Equal(t, strings.Repeat("x", MaxCommentLength-1), notes.updated[1])
 }

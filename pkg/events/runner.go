@@ -69,6 +69,8 @@ func (r *Runner) Run(ctx context.Context, desc string, fn checkFunction, worstSt
 			// only signal completion once the result (panic or not) is recorded,
 			// otherwise the comment can be built before it lands
 			defer r.wg.Done()
+			// ended after the recover below so a panic is recorded on the span
+			defer span.End()
 
 			if err := recover(); err != nil {
 				stack := debug.Stack()

@@ -1,0 +1,44 @@
+package vcs
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/zapier/kubechecks/pkg"
+)
+
+// ReportMarker is the text every kubechecks report comment carries in its
+// header, unique to the instance identifier.
+func ReportMarker(identifier string) string {
+	return fmt.Sprintf("Kubechecks %s Report", identifier)
+}
+
+// IsOwnReport reports whether a comment is a report posted by this kubechecks
+// instance: written by the bot and carrying this identifier's marker. Requiring
+// both leaves alone reports quoted by other users and reports from other
+// instances that share the bot account.
+func IsOwnReport(author, body, botUsername, identifier string) bool {
+	return strings.EqualFold(author, botUsername) && strings.Contains(body, ReportMarker(identifier))
+}
+
+var stateEmoji = map[pkg.CommitState]string{
+	pkg.StateNone:    "",
+	pkg.StateSkip:    ":fast_forward:",
+	pkg.StateSuccess: ":white_check_mark:",
+	pkg.StateRunning: ":runner:",
+	pkg.StateWarning: ":warning:",
+	pkg.StateFailure: ":red_circle:",
+	pkg.StateError:   ":exclamation:",
+	pkg.StatePanic:   ":skull:",
+}
+
+const defaultEmoji = ":interrobang:"
+
+// StateEmoji returns the emoji shortcode shown for a state in comments and
+// statuses. GitHub and GitLab render the same shortcodes.
+func StateEmoji(s pkg.CommitState) string {
+	if emoji, ok := stateEmoji[s]; ok {
+		return emoji
+	}
+	return defaultEmoji
+}

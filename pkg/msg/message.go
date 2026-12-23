@@ -373,7 +373,7 @@ func (s mdState) next(line string) mdState {
 	if n := len(s.details); n > 0 && !s.details[n-1].hasSummary {
 		if _, rest, ok := strings.Cut(line, "<summary>"); ok {
 			if text, _, ok := strings.Cut(rest, "</summary>"); ok {
-				s.details[n-1] = openDetails{summary: cutAtRune(text, maxCarriedSummary), hasSummary: true}
+				s.details[n-1] = openDetails{summary: CutAtRune(text, maxCarriedSummary), hasSummary: true}
 			}
 		}
 	}
@@ -421,7 +421,9 @@ func (s mdState) opener() string {
 	return sb.String()
 }
 
-func cutAtRune(s string, n int) string {
+// CutAtRune returns at most the first n bytes of s, cut back to a rune
+// boundary so a multi-byte character is never split.
+func CutAtRune(s string, n int) string {
 	if n >= len(s) {
 		return s
 	}
@@ -468,7 +470,7 @@ func splitDetailsAtLines(content string, maxLen int) []string {
 				after = state
 				break
 			}
-			line = cutAtRune(line, room-len(lineTruncated)) + lineTruncated
+			line = CutAtRune(line, room-len(lineTruncated)) + lineTruncated
 			after = state.next(line)
 		}
 

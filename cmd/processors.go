@@ -26,8 +26,9 @@ func getProcessors(ctr container.Container) ([]checks.ProcessorEntry, error) {
 	var procs []checks.ProcessorEntry
 
 	procs = append(procs, checks.ProcessorEntry{
-		Name:      "generating diff for app",
-		Processor: diff.Check,
+		Name:       "generating diff for app",
+		Processor:  diff.Check,
+		WorstState: ctr.Config.WorstDiffState,
 	})
 
 	if ctr.Config.EnableHooksRenderer {

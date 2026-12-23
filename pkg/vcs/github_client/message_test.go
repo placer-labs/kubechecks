@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
@@ -201,7 +202,7 @@ func botComment(id int64, login string) *github.IssueComment {
 		ID:     github.Ptr(id),
 		NodeID: github.Ptr(fmt.Sprintf("IC_%d", id)),
 		User:   &github.User{Login: github.Ptr(login)},
-		Body:   github.Ptr("report"),
+		Body:   github.Ptr("## Kubechecks  Report\n..."),
 	}
 }
 
@@ -226,10 +227,20 @@ func TestTidyOutdatedComments_SkipsAlreadyMinimized(t *testing.T) {
 	assert.Empty(t, issues.deleted)
 }
 
-func TestTidyOutdatedComments_MatchesReportByIdentifier(t *testing.T) {
-	report := botComment(6, "a-human")
-	report.Body = github.Ptr("## Kubechecks prod Report\n...")
-	issues := &fakeCommentList{pages: [][]*github.IssueComment{{report, botComment(7, "a-human")}}}
+// Only this instance's own reports are tidied: not a user quoting one, not a
+// report from another instance sharing the bot account, not other bot comments.
+func TestTidyOutdatedComments_MatchesOwnReportsOnly(t *testing.T) {
+	withBody := func(c *github.IssueComment, body string) *github.IssueComment {
+		c.Body = github.Ptr(body)
+		return c
+	}
+	issues := &fakeCommentList{pages: [][]*github.IssueComment{{
+		withBody(botComment(6, "kubechecks-bot"), "## Kubechecks prod Report\n..."),
+		withBody(botComment(7, "a-human"), "> ## Kubechecks prod Report\nwhy did this fail?"),
+		withBody(botComment(8, "kubechecks-bot"), "## Kubechecks staging Report\n..."),
+		withBody(botComment(9, "kubechecks-bot"), "## Kubechecks  Report\n..."),
+		withBody(botComment(10, "kubechecks-bot"), "an unrelated comment"),
+	}}}
 	gql := &graphqlRecorder{}
 
 	c := &Client{
@@ -291,4 +302,16 @@ func TestTidyOutdatedComments_DeleteMode(t *testing.T) {
 	require.NoError(t, c.TidyOutdatedComments(context.Background(), testPR))
 
 	assert.Equal(t, []int64{1}, issues.deleted)
+}
+
+// A cut in the middle of a multi-byte character used to post invalid UTF-8.
+func TestUpdateMessage_TrimsOnRuneBoundary(t *testing.T) {
+	issues := &fakeIssues{}
+
+	body := strings.Repeat("x", MaxCommentLength-2) + "🚀🚀"
+	require.NoError(t, updateMessage(t, issues, body))
+
+	trimmed := issues.edited[42]
+	assert.True(t, utf8.ValidString(trimmed))
+	assert.Equal(t, strings.Repeat("x", MaxCommentLength-2), trimmed)
 }

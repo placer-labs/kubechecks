@@ -392,10 +392,16 @@ func (ce *CheckEvent) finalStatus(ctx context.Context, status pkg.CommitState) {
 	ce.CommitStatus(ctx, status)
 }
 
+// workerCount is the number of app workers a check starts: max-concurrent-checks,
+// but at least one so queued apps are always processed.
+func (ce *CheckEvent) workerCount() int {
+	return max(ce.ctr.Config.MaxConcurrentChecks, 1)
+}
+
 func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	start := time.Now()
 
-	_, span := tracer.Start(ctx, "GenerateListOfAffectedApps")
+	_, span := tracer.Start(ctx, "ProcessCheckEvent")
 	defer span.End()
 
 	defer func() {
@@ -515,7 +521,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		}
 	}
 
-	for num := 0; num <= ce.ctr.Config.MaxConcurrentChecks; num++ {
+	for num := range ce.workerCount() {
 
 		w := worker{
 			appChannel:      ce.appChannel,
@@ -576,7 +582,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		aiComment, aiWorstState, suggestions := ce.buildAIReviewComment(ctx)
 		if maxLen := ce.ctr.VcsClient.MaxCommentLength(); len(aiComment) > maxLen {
 			ce.logger.Warn().Int("original_length", len(aiComment)).Msg("trimming AI review comment size")
-			aiComment = aiComment[:maxLen]
+			aiComment = msg.CutAtRune(aiComment, maxLen)
 		}
 		if err = ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, ce.aiNote.NoteID, []string{aiComment}); err != nil {
 			ce.logger.Error().Caller().Err(err).Msg("failed to update AI review comment")
