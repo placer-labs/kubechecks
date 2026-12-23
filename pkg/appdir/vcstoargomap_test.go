@@ -1,6 +1,7 @@
 package appdir
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -41,6 +42,7 @@ func TestAddApp(t *testing.T) {
 	}
 
 	v2a.AddApp(app2)
+	appDir = v2a.GetAppsInRepo("https://github.com/argoproj/argo-cd.git")
 	assert.Equal(t, appDir.AppsCount(), 2)
 	assert.Equal(t, len(appDir.appDirs["test-app-2"]), 1)
 }
@@ -78,6 +80,7 @@ func TestDeleteApp(t *testing.T) {
 	assert.Equal(t, len(appDir.appDirs["test-app-2"]), 1)
 
 	v2a.DeleteApp(app2)
+	appDir = v2a.GetAppsInRepo("https://github.com/argoproj/argo-cd.git")
 	assert.Equal(t, appDir.AppsCount(), 1)
 	assert.Equal(t, len(appDir.appDirs["test-app-2"]), 0)
 }
@@ -131,6 +134,7 @@ func TestVcsToArgoMap_AddAppSet(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			v2a := VcsToArgoMap{
 				username:        tt.fields.username,
+				mu:              &sync.RWMutex{},
 				appDirByRepo:    tt.fields.appDirByRepo,
 				appSetDirByRepo: tt.fields.appSetDirByRepo,
 			}
@@ -181,6 +185,7 @@ func TestVcsToArgoMap_DeleteAppSet(t *testing.T) {
 	assert.Equal(t, len(appDir.appSetDirs["test-app-2"]), 1)
 
 	v2a.DeleteAppSet(app2)
+	appDir = v2a.GetAppSetsInRepo("https://github.com/argoproj/argo-cd.git")
 	assert.Equal(t, appDir.Count(), 1)
 	assert.Equal(t, len(appDir.appSetDirs["test-app-2"]), 0)
 }
