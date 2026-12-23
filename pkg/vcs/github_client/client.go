@@ -46,6 +46,9 @@ type Client struct {
 	commentRetry retryConfig
 
 	username, email string
+	// loginUnknown is set when the bot's login could not be looked up, so
+	// username is a fallback that may not match the comments it posts.
+	loginUnknown bool
 }
 
 // GClient is a struct that holds the services for the GitHub client
@@ -127,7 +130,9 @@ func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 	}
 
 	if client.username == "" {
+		log.Warn().Msg("could not look up the bot's GitHub login; outdated reports are matched by their marker alone")
 		client.username = vcs.DefaultVcsUsername
+		client.loginUnknown = true
 	}
 	if client.email == "" {
 		client.email = vcs.DefaultVcsEmail

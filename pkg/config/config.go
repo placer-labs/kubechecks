@@ -74,6 +74,8 @@ type ServerConfig struct {
 	UrlPrefix      string `mapstructure:"webhook-url-prefix"`
 
 	// checks
+	// -- diff
+	WorstDiffState pkg.CommitState `mapstructure:"worst-diff-state"`
 	// -- conftest
 	EnableConfTest     bool            `mapstructure:"enable-conftest"`
 	PoliciesLocation   []string        `mapstructure:"policies-location"`

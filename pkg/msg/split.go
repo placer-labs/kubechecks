@@ -120,7 +120,7 @@ func frameChunks(chunks [][]string, truncated bool, cfg chunkConfig) []string {
 func cutShort(markdown string, maxLen int) string {
 	budget := maxLen - len(cutShortNote)
 	for room := budget; room > 0; {
-		cut := cutAtRune(markdown, room)
+		cut := CutAtRune(markdown, room)
 
 		var state mdState
 		for _, line := range strings.SplitAfter(cut, "\n") {
@@ -135,7 +135,7 @@ func cutShort(markdown string, maxLen int) string {
 		}
 		return cut + closer + cutShortNote
 	}
-	return cutAtRune(markdown, maxLen)
+	return CutAtRune(markdown, maxLen)
 }
 
 func packSections(sections []string, budget int) [][]string {

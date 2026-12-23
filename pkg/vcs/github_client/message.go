@@ -30,7 +30,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 
 	if len(message) > MaxCommentLength {
 		log.Warn().Int("original_length", len(message)).Msg("trimming the comment size")
-		message = message[:MaxCommentLength]
+		message = msg.CutAtRune(message, MaxCommentLength)
 	}
 
 	log.Debug().Caller().Msgf("Posting message to PR %d in repo %s", pr.CheckID, pr.FullName)
@@ -63,7 +63,7 @@ func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID i
 	for i, chunk := range chunks {
 		if len(chunk) > MaxCommentLength {
 			log.Warn().Int("original_length", len(chunk)).Msg("trimming the comment size")
-			chunk = chunk[:MaxCommentLength]
+			chunk = msg.CutAtRune(chunk, MaxCommentLength)
 		}
 
 		// a create that failed late may still have landed, doing it again would post the chunk twice
@@ -91,8 +91,10 @@ func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID i
 }
 
 func (c *Client) isOwnComment(comment *github.IssueComment) bool {
-	return strings.EqualFold(comment.GetUser().GetLogin(), c.username) ||
-		strings.Contains(comment.GetBody(), fmt.Sprintf("Kubechecks %s Report", c.cfg.Identifier))
+	if c.loginUnknown {
+		return strings.Contains(comment.GetBody(), vcs.ReportMarker(c.cfg.Identifier))
+	}
+	return vcs.IsOwnReport(comment.GetUser().GetLogin(), comment.GetBody(), c.username, c.cfg.Identifier)
 }
 
 // Pull all comments for the specified PR, and delete any comments that already exist from the bot

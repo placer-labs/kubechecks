@@ -97,6 +97,9 @@ func init() {
 	stringSliceFlag(flags, "policies-location", "Sets rego policy locations to be used for every check request. Can be common path inside the repos being checked or git urls in either git or http(s) format.",
 		newStringSliceOpts().
 			withDefault([]string{"./policies"}))
+	stringFlag(flags, "worst-diff-state", "The worst state that can be returned from the diff check.",
+		newStringOpts().
+			withDefault("panic"))
 	stringFlag(flags, "worst-conftest-state", "The worst state that can be returned from conftest.",
 		newStringOpts().
 			withDefault("panic"))

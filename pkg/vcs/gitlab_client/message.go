@@ -25,7 +25,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 
 	if len(message) > MaxCommentLength {
 		log.Warn().Int("original_length", len(message)).Msg("trimming the comment size")
-		message = message[:MaxCommentLength]
+		message = msg.CutAtRune(message, MaxCommentLength)
 	}
 
 	n, _, err := c.c.Notes.CreateMergeRequestNote(
@@ -54,24 +54,12 @@ func (c *Client) hideOutdatedMessages(ctx context.Context, projectName string, m
 		// note user is not the gitlabTokenUser
 		// note is an internal system note such as notes on commit messages
 		// note is already hidden
-		if note.Author.Username != c.username || note.System ||
-			strings.Contains(note.Body, fmt.Sprintf("<summary><i>OUTDATED: Kubechecks %s Report</i></summary>", c.cfg.Identifier)) ||
-			!strings.Contains(note.Body, fmt.Sprintf("Kubechecks %s Report", c.cfg.Identifier)) {
+		if !vcs.IsOwnReport(note.Author.Username, note.Body, c.username, c.cfg.Identifier) || note.System ||
+			strings.Contains(note.Body, fmt.Sprintf("<summary><i>OUTDATED: %s</i></summary>", vcs.ReportMarker(c.cfg.Identifier))) {
 			continue
 		}
 
-		newBody := fmt.Sprintf(`
-<details>
-	<summary><i>OUTDATED: Kubechecks %s Report</i></summary>
-	
-%s
-</details>
-			`, c.cfg.Identifier, note.Body)
-
-		if len(newBody) > MaxCommentLength {
-			log.Warn().Int("original_length", len(newBody)).Msg("trimming the comment size")
-			newBody = newBody[:MaxCommentLength]
-		}
+		newBody := outdatedNoteBody(c.cfg.Identifier, note.Body)
 
 		log.Debug().Caller().Str("projectName", projectName).Int("mr", mergeRequestID).Msgf("Updating comment %d as outdated", note.ID)
 
@@ -88,6 +76,24 @@ func (c *Client) hideOutdatedMessages(ctx context.Context, projectName string, m
 	return nil
 }
 
+// outdatedNoteBody folds a report into a collapsed OUTDATED section. A body too
+// long to fit is cut, not the wrapper, so the section still closes.
+func outdatedNoteBody(identifier, body string) string {
+	const format = `
+<details>
+	<summary><i>OUTDATED: %s</i></summary>
+
+%s
+</details>
+			`
+	marker := vcs.ReportMarker(identifier)
+	if room := MaxCommentLength - len(fmt.Sprintf(format, marker, "")); len(body) > room {
+		log.Warn().Int("original_length", len(body)).Msg("trimming the comment size")
+		body = msg.CutAtRune(body, room)
+	}
+	return fmt.Sprintf(format, marker, body)
+}
+
 func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID int, chunks []string) error {
 	log.Debug().Caller().Int("chunks", len(chunks)).Msgf("Updating message %d for %s", noteID, pr.FullName)
 
@@ -95,7 +101,7 @@ func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID i
 	for i, chunk := range chunks {
 		if len(chunk) > MaxCommentLength {
 			log.Warn().Int("original_length", len(chunk)).Msg("trimming the comment size")
-			chunk = chunk[:MaxCommentLength]
+			chunk = msg.CutAtRune(chunk, MaxCommentLength)
 		}
 
 		var err error
@@ -136,7 +142,7 @@ func (c *Client) pruneOldComments(ctx context.Context, projectName string, mrID 
 	log.Debug().Caller().Str("projectName", projectName).Int("mr", mrID).Msg("deleting outdated comments")
 
 	for _, note := range notes {
-		if note.Author.Username == c.username && strings.Contains(note.Body, fmt.Sprintf("Kubechecks %s Report", c.cfg.Identifier)) {
+		if vcs.IsOwnReport(note.Author.Username, note.Body, c.username, c.cfg.Identifier) {
 			log.Debug().Caller().Int("mr", mrID).Int("note", int(note.ID)).Msg("deleting old comment")
 			_, err := c.c.Notes.DeleteMergeRequestNote(projectName, int64(mrID), note.ID)
 			if err != nil {
