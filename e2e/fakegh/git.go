@@ -29,6 +29,18 @@ type gitRepo struct {
 	// to git, so nothing a request sends ever becomes a git argument.
 	branches map[string]string // name -> commit
 	commits  map[string]string // commit -> commit
+
+	pulls int // names pull request refs; see nextPull
+}
+
+// nextPull returns a fresh number for a pull request's git refs. It is the
+// fake's own counter, not the PR number a test sends, so no request value
+// ends up in a ref name.
+func (g *gitRepo) nextPull() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pulls++
+	return g.pulls
 }
 
 // lookup returns the commit for a branch or commit the fake created.
@@ -225,9 +237,10 @@ func (g *gitRepo) commit(ctx context.Context, parent, branch, message string, fi
 }
 
 // merge creates the commit GitHub would report as the pull request's
-// merge_commit_sha: head's tree with base and head as parents. Tests branch
-// from the tip of base, so head's tree is the merged result.
-func (g *gitRepo) merge(ctx context.Context, number int, base, head string) (string, error) {
+// merge_commit_sha: head's tree with base and head as parents, kept alive by
+// refs/pull/<ref>/merge, where ref comes from nextPull. Tests branch from the
+// tip of base, so head's tree is the merged result.
+func (g *gitRepo) merge(ctx context.Context, ref, number int, base, head string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
@@ -235,7 +248,7 @@ func (g *gitRepo) merge(ctx context.Context, number int, base, head string) (str
 	if err != nil {
 		return "", err
 	}
-	if err := g.setRef(ctx, fmt.Sprintf("refs/pull/%d/merge", number), sha); err != nil {
+	if err := g.setRef(ctx, fmt.Sprintf("refs/pull/%d/merge", ref), sha); err != nil {
 		return "", err
 	}
 	return sha, nil

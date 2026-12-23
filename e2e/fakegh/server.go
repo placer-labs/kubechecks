@@ -548,9 +548,10 @@ func (s *server) openPull(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest, error) {
-	// The head branch is always named after the PR number, so no request
-	// text becomes a git ref.
-	req.Branch = fmt.Sprintf("e2e/pr-%d", req.Number)
+	// Git refs are named from the fake's own counter, so nothing the request
+	// sends becomes part of a git argument.
+	ref := s.fixtures.nextPull()
+	req.Branch = fmt.Sprintf("e2e/pr-%d", ref)
 	if req.Base == "" {
 		req.Base = "main"
 	}
@@ -567,7 +568,7 @@ func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest
 	if err != nil {
 		return nil, err
 	}
-	merge, err := s.fixtures.merge(ctx, req.Number, base, head)
+	merge, err := s.fixtures.merge(ctx, ref, req.Number, base, head)
 	if err != nil {
 		return nil, err
 	}
