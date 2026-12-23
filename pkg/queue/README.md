@@ -181,7 +181,7 @@ When shutdown is initiated:
 1. **Stop accepting new requests**: `Enqueue` returns `ErrShuttingDown` (the webhook handler answers 503 and comments on the PR), and each worker's `done` channel is closed.
 2. **Notify about dropped items right away**: requests still waiting in a queue are drained and their PRs get a comment, without waiting for the running check to finish. Workers check `done` before taking a request, so they never start a queued one.
 3. **Let running checks finish**: `Shutdown` waits for the workers until its context ends.
-4. **Cancel what's left**: at the deadline, running checks are cancelled with cause `pkg.ErrShuttingDown` and get `CancelGrace` (default 5s) to replace their comment with a re-trigger note and set an error status.
+4. **Cancel what's left**: at the deadline, running checks are cancelled with cause `pkg.ErrShuttingDown` and get `CancelGrace` (default 8s) to replace their comment with a re-trigger note and set an error status.
 
 The controller calls `Shutdown` after `--shutdown-delay`, during which `/ready` already fails, and gives it `--shutdown-timeout` minus the delay and `CancelGrace`.
 

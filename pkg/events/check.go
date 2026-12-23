@@ -358,7 +358,7 @@ func (ce *CheckEvent) settle(ctx context.Context, err error) error {
 }
 
 // shutdownReportTimeout bounds reporting a check cancelled by shutdown. It
-// stays under queue.DefaultCancelGrace, which is all the time it gets.
+// stays well under queue.DefaultCancelGrace, which also covers unwinding.
 const shutdownReportTimeout = 4 * time.Second
 
 // reportShutdown sets an error status, then replaces the check's comment (or
