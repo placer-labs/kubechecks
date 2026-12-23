@@ -105,6 +105,7 @@ The full list of supported environment variables is described below:
 |Env Var|Description|Default Value|
 |-----------|-------------|------|
 |`KUBECHECKS_ADDITIONAL_APPS_NAMESPACES`|Additional namespaces other than the ArgoCDNamespace to monitor for applications.|`[]`|
+|`KUBECHECKS_ADMIN_ADDR`|Address for the admin listener serving /live, /ready, /metrics and, with enable-pprof, /debug/pprof/. Keep it out of the Service and Ingress. "off" disables it.|`:8081`|
 |`KUBECHECKS_AI_REVIEW_EXTRA_INSTRUCTIONS`|Extra instructions appended to the AI review prompt. Use for org-wide policies (e.g. 'all deployments must have resource limits').||
 |`KUBECHECKS_AI_REVIEW_MAX_APPS`|Maximum number of apps to AI review per MR/PR. Apps beyond this cap are skipped.|`10`|
 |`KUBECHECKS_AI_REVIEW_MAX_TURNS`|Maximum tool use iterations for AI review.|`20`|
@@ -135,6 +136,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_ENABLE_CONFTEST`|Set to true to enable conftest policy checking of manifests.|`false`|
 |`KUBECHECKS_ENABLE_HOOKS_RENDERER`|Render hooks.|`true`|
 |`KUBECHECKS_ENABLE_KUBECONFORM`|Enable kubeconform checks.|`true`|
+|`KUBECHECKS_ENABLE_PPROF`|Serve Go pprof profiles on the admin listener at /debug/pprof/.|`false`|
 |`KUBECHECKS_ENABLE_PREUPGRADE`|Enable preupgrade checks.|`true`|
 |`KUBECHECKS_ENSURE_WEBHOOKS`|Ensure that webhooks are created in repositories referenced by argo.|`false`|
 |`KUBECHECKS_FALLBACK_K8S_VERSION`|Fallback target Kubernetes version for schema / upgrade checks.|`1.23.0`|

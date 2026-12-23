@@ -119,6 +119,8 @@ type ServerConfig struct {
 	ArchiveCacheTTL          time.Duration `mapstructure:"archive-cache-ttl"`
 	ShutdownTimeout          time.Duration `mapstructure:"shutdown-timeout"`
 	ShutdownDelay            time.Duration `mapstructure:"shutdown-delay"`
+	AdminAddr                string        `mapstructure:"admin-addr"`
+	EnablePprof              bool          `mapstructure:"enable-pprof"`
 	CheckTimeout             time.Duration `mapstructure:"check-timeout"`
 	// SchemasLocations are searched, in order, for the schema of each resource. An
 	// absolute path, an http(s) location or a git url addresses something outside the

@@ -23,8 +23,13 @@ jobs:
       - name: Parse tool versions
         uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
 
+      # Pinned: without a version the action looks up the latest release and,
+      # when that lookup fails, silently installs Helm 3, which rejects the
+      # --verify flag below.
       - name: Set up Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v4.3.3
 
       # ct runs this through .github/ct.yaml's additional-commands. Pinned, so a
       # new major of the plugin cannot change what a pull request is checked

@@ -1,11 +1,15 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/pprof"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +18,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/pkg/errors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog/log"
 	"github.com/ziflex/lecho/v3"
 
@@ -40,10 +45,19 @@ type Server struct {
 	processors      []checks.ProcessorEntry
 	aiReviewChecker queue.AIReviewChecker
 	queueManager    *queue.QueueManager
-	echo            *echo.Echo
 	readinessChecks []ReadinessCheck
 	shuttingDown    atomic.Bool
+
+	// mu guards the listeners, which Start creates in its own goroutine
+	// while Shutdown may run at any time.
+	mu    sync.Mutex
+	echo  *echo.Echo
+	admin *http.Server
 }
+
+// AdminAddrOff as --admin-addr disables the admin listener. An empty value
+// does too, but an empty environment variable counts as unset.
+const AdminAddrOff = "off"
 
 // HTTPShutdownTimeout bounds closing the listener once the queue has drained.
 const HTTPShutdownTimeout = 3 * time.Second
@@ -99,13 +113,25 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		log.Error().Err(queueErr).Msg("queue manager shutdown failed")
 	}
 
+	s.mu.Lock()
+	webhooks, admin := s.echo, s.admin
+	s.mu.Unlock()
+
+	httpCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HTTPShutdownTimeout)
+	defer cancel()
 	var httpErr error
-	if s.echo != nil {
+	if webhooks != nil {
 		log.Info().Msg("shutting down HTTP server")
-		httpCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HTTPShutdownTimeout)
-		defer cancel()
-		if httpErr = s.echo.Shutdown(httpCtx); httpErr != nil {
+		if httpErr = webhooks.Shutdown(httpCtx); httpErr != nil {
 			log.Error().Err(httpErr).Msg("HTTP server shutdown failed")
+		}
+	}
+	// The admin listener closes last, so /ready keeps answering (with a
+	// failure) for the whole drain.
+	if admin != nil {
+		if err := admin.Shutdown(httpCtx); err != nil {
+			log.Error().Err(err).Msg("admin server shutdown failed")
+			httpErr = cmp.Or(httpErr, err)
 		}
 	}
 
@@ -131,37 +157,100 @@ func (s *Server) healthHandler() healthcheck.Handler {
 	return health
 }
 
-// Start initializes and starts the HTTP server (blocking)
-func (s *Server) Start(ctx context.Context) error {
-	if err := s.ensureWebhooks(ctx); err != nil {
-		log.Warn().Err(err).Msg("failed to create webhooks")
-	}
-
-	s.echo = echo.New()
-	s.echo.HideBanner = true
-	s.echo.Logger = lecho.New(log.Logger)
-
-	s.echo.Use(middleware.Recover())
-	s.echo.Use(echoprometheus.NewMiddleware("kubechecks_echo"))
-
-	// add routes
+// adminHandler serves the endpoints meant for the kubelet, Prometheus and
+// operators, never for the internet: /live, /ready, /metrics and, if enabled,
+// /debug/pprof/.
+func (s *Server) adminHandler() http.Handler {
+	mux := http.NewServeMux()
 	health := s.healthHandler()
-	s.echo.GET("/ready", echo.WrapHandler(health))
-	s.echo.GET("/live", echo.WrapHandler(health))
-	s.echo.GET("/metrics", echoprometheus.NewHandler())
+	mux.Handle("GET /live", health)
+	mux.Handle("GET /ready", health)
+	mux.Handle("GET /metrics", promhttp.Handler())
+	if s.ctr.Config.EnablePprof {
+		mux.HandleFunc("/debug/pprof/", pprof.Index)
+		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	}
+	return mux
+}
 
-	hooksGroup := s.echo.Group(s.hooksPrefix())
+// listenAdmin binds the admin port, unless it is disabled. It binds here
+// rather than in the serving goroutine, so a port that's taken fails startup
+// like the webhook port does, instead of leaving a running process whose
+// probes always fail.
+func (s *Server) listenAdmin() (*http.Server, net.Listener, error) {
+	addr := s.ctr.Config.AdminAddr
+	if addr == "" || addr == AdminAddrOff {
+		return nil, nil, nil
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to start admin server: %w", err)
+	}
+	return &http.Server{
+		Addr:              addr,
+		Handler:           s.adminHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}, l, nil
+}
+
+// Start serves the admin endpoints on --admin-addr and webhooks on :8080, and
+// blocks until the webhook listener stops. The listeners come up before
+// webhook registration, which makes one VCS API call per repo and can be
+// slow, so the probes answer during it.
+func (s *Server) Start(ctx context.Context) error {
+	webhooks := echo.New()
+	webhooks.HideBanner = true
+	webhooks.Logger = lecho.New(log.Logger)
+
+	webhooks.Use(middleware.Recover())
+	webhooks.Use(echoprometheus.NewMiddleware("kubechecks_echo"))
+
+	// Also served on the admin listener. Kept here for deployments whose
+	// probes and scrapers still point at this port.
+	health := s.healthHandler()
+	webhooks.GET("/ready", echo.WrapHandler(health))
+	webhooks.GET("/live", echo.WrapHandler(health))
+	webhooks.GET("/metrics", echoprometheus.NewHandler())
+
+	hooksGroup := webhooks.Group(s.hooksPrefix())
 
 	ghHooks := NewVCSHookHandler(s.ctr, s.processors, s.aiReviewChecker, s.queueManager)
 	ghHooks.AttachHandlers(hooksGroup)
 
 	fmt.Println("Method\tPath")
-	for _, r := range s.echo.Routes() {
+	for _, r := range webhooks.Routes() {
 		fmt.Printf("%s\t%s\n", r.Method, r.Path)
 	}
 
+	admin, adminListener, err := s.listenAdmin()
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	s.echo, s.admin = webhooks, admin
+	s.mu.Unlock()
+
+	if admin != nil {
+		log.Info().Str("addr", admin.Addr).Bool("pprof", s.ctr.Config.EnablePprof).Msg("starting admin server")
+		go func() {
+			if err := admin.Serve(adminListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error().Err(err).Msg("admin server failed")
+			}
+		}()
+	}
+
+	go func() {
+		if err := s.ensureWebhooks(ctx); err != nil {
+			log.Warn().Err(err).Msg("failed to create webhooks")
+		}
+	}()
+
 	log.Info().Msg("starting HTTP server on :8080")
-	if err := s.echo.Start(":8080"); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := webhooks.Start(":8080"); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("failed to start HTTP server: %w", err)
 	}
 
