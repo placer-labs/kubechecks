@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
@@ -81,7 +82,30 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 		Container:       h.ctr,
 		Processors:      h.processors,
 		AIReviewChecker: h.aiReviewChecker,
-	}); err != nil {
+	}); errors.Is(err, queue.ErrShuttingDown) {
+		// This pod is going away and readiness already reports it, so this
+		// webhook was routed here before the endpoints caught up. Tell the
+		// PR, and answer 503 so the delivery shows as failed and can be
+		// redelivered.
+		log.Warn().
+			Str("repo", pr.CloneURL).
+			Int("check_id", pr.CheckID).
+			Msg("shutting down, rejecting check request")
+
+		message := fmt.Sprintf("⚠️ Kubechecks is shutting down and could not accept this check request.\n\n"+
+			"Please re-trigger it by commenting `%s`.",
+			h.ctr.Config.ReplanCommentMessage)
+		postCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, postErr := h.ctr.VcsClient.PostMessage(postCtx, pr, message); postErr != nil {
+			log.Error().
+				Err(postErr).
+				Str("repo", pr.CloneURL).
+				Int("check_id", pr.CheckID).
+				Msg("failed to post shutting-down message to VCS")
+		}
+		return c.String(http.StatusServiceUnavailable, "Shutting down")
+	} else if err != nil {
 		// Queue is full - notify user via VCS comment
 		log.Warn().
 			Err(err).

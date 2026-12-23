@@ -79,6 +79,9 @@ type CheckEvent struct {
 
 	superseded     bool
 	finalStatusSet bool
+	// unsentStatus is the last final status whose API call failed, so settle
+	// can retry that state rather than guess one.
+	unsentStatus pkg.CommitState
 
 	appsSent   int32
 	appChannel chan *v1alpha1.Application
@@ -338,13 +341,47 @@ func (ce *CheckEvent) settle(ctx context.Context, err error) error {
 	case errors.Is(context.Cause(ctx), pkg.ErrCheckSuperseded):
 		ce.logger.Info().Msg("check cancelled, the PR has a newer commit")
 		return nil
+	case err != nil && errors.Is(context.Cause(ctx), pkg.ErrShuttingDown):
+		// The check didn't finish, so its comment and any status it set
+		// are incomplete.
+		ce.logger.Warn().Msg("check cancelled, kubechecks is shutting down")
+		ce.reportShutdown(ctx)
 	case ce.finalStatusSet:
 	case err != nil:
-		ce.finalStatus(ctx, pkg.StateError)
+		ce.finalStatus(ctx, pkg.WorstState(pkg.StateError, ce.unsentStatus))
+	case ce.unsentStatus != pkg.StateNone:
+		ce.finalStatus(ctx, ce.unsentStatus)
 	default:
 		ce.finalStatus(ctx, pkg.StateSkip)
 	}
 	return err
+}
+
+// shutdownReportTimeout bounds reporting a check cancelled by shutdown. It
+// stays under queue.DefaultCancelGrace, which is all the time it gets.
+const shutdownReportTimeout = 4 * time.Second
+
+// reportShutdown sets an error status, then replaces the check's comment (or
+// posts one if it has none) with a request to re-run it, since the results so
+// far are incomplete. The status goes first so a slow comment update can't
+// leave the PR pending.
+func (ce *CheckEvent) reportShutdown(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownReportTimeout)
+	defer cancel()
+
+	ce.CommitStatus(ctx, pkg.StateError)
+
+	message := fmt.Sprintf("⚠️ Kubechecks restarted while this check was running, so it did not finish.\n\n"+
+		"Please re-trigger it by commenting `%s`.", ce.ctr.Config.ReplanCommentMessage)
+	var err error
+	if ce.vcsNote != nil {
+		err = ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, ce.vcsNote.NoteID, []string{message})
+	} else {
+		_, err = ce.ctr.VcsClient.PostMessage(ctx, ce.pullRequest, message)
+	}
+	if err != nil {
+		ce.logger.Error().Err(err).Msg("failed to report the interrupted check")
+	}
 }
 
 // finalStatus sets the commit status even when ctx is already cancelled, so a
@@ -628,11 +665,18 @@ func (ce *CheckEvent) CommitStatus(ctx context.Context, status pkg.CommitState) 
 	_, span := tracer.Start(ctx, "CommitStatus")
 	defer span.End()
 
-	if status != pkg.StateRunning {
-		ce.finalStatusSet = true
-	}
 	if err := ce.ctr.VcsClient.CommitStatus(ctx, ce.pullRequest, status); err != nil {
 		log.Warn().Err(err).Msg("failed to update commit status")
+		if status != pkg.StateRunning {
+			ce.unsentStatus = status
+		}
+		return
+	}
+	// Only a status that was actually set counts: otherwise settle would
+	// skip its retry and leave the PR pending.
+	if status != pkg.StateRunning {
+		ce.finalStatusSet = true
+		ce.unsentStatus = pkg.StateNone
 	}
 }
 
