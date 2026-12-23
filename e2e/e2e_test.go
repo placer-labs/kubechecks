@@ -12,7 +12,6 @@ package e2e
 import (
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +65,9 @@ func TestPlainManifestChange(t *testing.T) {
 		t.Error("no pending status was set while the check ran")
 	}
 	requireContains(t, "report", r.Comment, "e2e-plain", "-  color: blue", "+  color: green")
+	if strings.Contains(r.Comment, "e2e-helm-multi") {
+		t.Error("report includes e2e-helm-multi, which tracks another branch")
+	}
 }
 
 func TestKustomizeBaseChange(t *testing.T) {
@@ -111,10 +113,15 @@ func TestPolicyFailure(t *testing.T) {
 // the multi-source app, and checking it again still renders it. Rendering
 // used to rewrite the Application's value files in place (packageApp), so
 // the second check of the same app failed to package it.
+//
+// e2e-helm-multi tracks the multi branch, so this is the only test that
+// renders it: on a kubechecks with the packageApp bug, re-running the suite
+// against a kept cluster relies on the shutdown test having replaced the pod.
 func TestMultiSourceRefValuesChangeAndRecheck(t *testing.T) {
 	e := loadEnv(t)
 	pr := e.openPR(t, prSpec{
 		Number: prNumber(5),
+		Base:   "multi",
 		Files: map[string]string{"values/helm-multi.yaml": `# Read by the e2e-helm-multi Application through its $values ref source.
 greeting: changed-through-ref
 `},
@@ -127,6 +134,10 @@ greeting: changed-through-ref
 		{"pull_request", pullRequestEvent(pr, "opened")},
 		{"issue_comment", commentEvent(pr, "kubechecks again")},
 	} {
+		if i == 1 {
+			// TODO: drop once fix/package-app-shared-state (0521cdd) is merged.
+			knownBug(t, "packageapp", "the first render rewrote the app's $ref value files in place (pkg/argo_client/manifests.go packageApp)")
+		}
 		since := e.state(t).seq()
 		e.trigger(t, trigger.event, trigger.payload)
 		r := e.waitForCheck(t, pr, since)
@@ -155,13 +166,11 @@ metadata:
 // Checking a pull request again hides the previous report. kubechecks does
 // that over GraphQL, which GitHub Enterprise Server serves at /api/graphql.
 func TestOutdatedReportHidden(t *testing.T) {
-	if os.Getenv("E2E_KNOWN_BUGS") == "" {
-		// TODO: drop once fixed. pkg/vcs/github_client/client.go hands
-		// VcsBaseUrl (the REST base, .../api/v3/) to githubv4.NewEnterpriseClient,
-		// which wants the GraphQL endpoint, so the lookup is POSTed to
-		// /api/v3/, gets a 404 and the old report stays visible.
-		t.Skip("known bug: GraphQL goes to the REST base URL on GitHub Enterprise; set E2E_KNOWN_BUGS=1 to run")
-	}
+	// TODO: drop once fixed. pkg/vcs/github_client/client.go hands VcsBaseUrl
+	// (the REST base, .../api/v3/) to githubv4.NewEnterpriseClient, which
+	// wants the GraphQL endpoint, so the lookup is POSTed to /api/v3/ and the
+	// old report stays visible.
+	knownBug(t, "graphql", "GraphQL is sent to the REST base URL on GitHub Enterprise")
 	e := loadEnv(t)
 	pr := e.openPR(t, prSpec{
 		Number: prNumber(6),

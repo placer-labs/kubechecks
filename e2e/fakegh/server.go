@@ -508,6 +508,7 @@ func (s *server) graphql(w http.ResponseWriter, r *http.Request) {
 type openPullRequest struct {
 	Number       int               `json:"number"`
 	Title        string            `json:"title"`
+	Base         string            `json:"base"` // default main
 	Branch       string            `json:"branch"`
 	Files        map[string]string `json:"files"`
 	Delete       []string          `json:"delete"`
@@ -515,7 +516,7 @@ type openPullRequest struct {
 	ArchiveDelay Duration          `json:"archive_delay"`
 }
 
-// openPull commits the given changes on a branch off main, creates the merge
+// openPull commits the given changes on a branch off the base branch, creates the merge
 // commit and returns the pull request as GitHub's API would, for a test to
 // wrap in a webhook.
 func (s *server) openPull(w http.ResponseWriter, r *http.Request) {
@@ -543,12 +544,15 @@ func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest
 	if req.Branch == "" {
 		req.Branch = fmt.Sprintf("e2e/pr-%d", req.Number)
 	}
+	if req.Base == "" {
+		req.Base = "main"
+	}
 	files := make(map[string][]byte, len(req.Files))
 	for p, c := range req.Files {
 		files[p] = []byte(c)
 	}
 
-	base, err := s.fixtures.revParse(ctx, "main")
+	base, err := s.fixtures.revParse(ctx, req.Base)
 	if err != nil {
 		return nil, err
 	}
@@ -565,7 +569,7 @@ func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest
 		return nil, err
 	}
 	return &PullRequest{
-		Number: req.Number, Title: req.Title, Base: "main", Branch: req.Branch,
+		Number: req.Number, Title: req.Title, Base: req.Base, Branch: req.Branch,
 		BaseSHA: base, HeadSHA: head, MergeSHA: merge, Files: changed,
 		Labels: req.Labels, ArchiveDelay: req.ArchiveDelay,
 	}, nil

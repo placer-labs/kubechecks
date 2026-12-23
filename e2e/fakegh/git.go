@@ -45,8 +45,9 @@ func (g *gitRepo) git(ctx context.Context, stdin []byte, args ...string) (string
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// initRepo creates a bare repository whose main branch holds the files under src.
-func initRepo(ctx context.Context, dir, src string) (*gitRepo, error) {
+// initRepo creates a bare repository whose main branch holds the files under
+// src, and points the other branches at the same commit.
+func initRepo(ctx context.Context, dir, src string, branches ...string) (*gitRepo, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -73,8 +74,14 @@ func initRepo(ctx context.Context, dir, src string) (*gitRepo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read fixtures: %w", err)
 	}
-	if _, err := g.commit(ctx, "", "main", "fixtures", files, nil); err != nil {
+	sha, err := g.commit(ctx, "", "main", "fixtures", files, nil)
+	if err != nil {
 		return nil, err
+	}
+	for _, b := range branches {
+		if _, err := g.git(ctx, nil, "update-ref", "refs/heads/"+b, sha); err != nil {
+			return nil, err
+		}
 	}
 	return g, nil
 }

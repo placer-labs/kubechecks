@@ -24,17 +24,20 @@ kind: Application
 metadata:
   name: e2e-helm-multi
   namespace: argocd
+# Tracks its own branch. Its ref source has no path, which kubechecks reads as
+# the repository root, so on main it would be checked for every pull request
+# and anything that breaks it would fail every test.
 spec:
   project: default
   sources:
     - repoURL: http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git
-      targetRevision: main
+      targetRevision: multi
       path: charts/demo
       helm:
         valueFiles:
           - $values/values/helm-multi.yaml
     - repoURL: http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git
-      targetRevision: main
+      targetRevision: multi
       ref: values
   destination:
     server: https://kubernetes.default.svc

@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -34,13 +35,14 @@ func main() {
 		repo     = flag.String("repo", "fixtures", "repository name")
 		cloneURL = flag.String("clone-url", "http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git", "clone URL reported for the repository")
 		user     = flag.String("user", "kubechecks-e2e", "login reported for the API token's user")
+		branches = flag.String("branches", "multi", "comma-separated branches to create alongside main, at the same commit")
 	)
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	s, err := newServer(ctx, *fixtures, *dataDir, *owner, *repo, *cloneURL, *user)
+	s, err := newServer(ctx, *fixtures, *dataDir, *owner, *repo, *cloneURL, *user, strings.Split(*branches, ",")...)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -58,9 +60,9 @@ func main() {
 	}
 }
 
-func newServer(ctx context.Context, fixtures, dataDir, owner, repo, cloneURL, user string) (*server, error) {
+func newServer(ctx context.Context, fixtures, dataDir, owner, repo, cloneURL, user string, branches ...string) (*server, error) {
 	gitRoot := filepath.Join(dataDir, "git")
-	g, err := initRepo(ctx, filepath.Join(gitRoot, owner, repo+".git"), fixtures)
+	g, err := initRepo(ctx, filepath.Join(gitRoot, owner, repo+".git"), fixtures, branches...)
 	if err != nil {
 		return nil, err
 	}

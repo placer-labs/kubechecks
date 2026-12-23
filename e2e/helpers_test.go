@@ -169,6 +169,7 @@ func (p pullRequest) headSHA() string {
 type prSpec struct {
 	Number       int               `json:"number"`
 	Title        string            `json:"title"`
+	Base         string            `json:"base,omitempty"`
 	Files        map[string]string `json:"files"`
 	Delete       []string          `json:"delete,omitempty"`
 	ArchiveDelay string            `json:"archive_delay,omitempty"`
@@ -302,6 +303,18 @@ func reportSince(s fakeState, number, since int) string {
 		}
 	}
 	return body
+}
+
+// knownBug skips the rest of a test that fails because of a known bug,
+// unless E2E_KNOWN_BUGS (a comma-separated list, or "all") names it.
+func knownBug(t *testing.T, name, why string) {
+	t.Helper()
+	for _, b := range strings.Split(os.Getenv("E2E_KNOWN_BUGS"), ",") {
+		if b == name || b == "all" {
+			return
+		}
+	}
+	t.Skipf("known bug %q: %s; set E2E_KNOWN_BUGS=%s to run", name, why, name)
 }
 
 // requireContains fails the test unless every want occurs in got.
