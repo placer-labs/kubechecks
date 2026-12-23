@@ -89,6 +89,7 @@ type (
 		Minimized bool     `json:"minimized"`
 	}
 	fakeState struct {
+		Seq      int            `json:"seq"`
 		Calls    []call         `json:"calls"`
 		Statuses []commitStatus `json:"statuses"`
 		Comments []comment      `json:"comments"`
@@ -98,11 +99,10 @@ type (
 // seq is the newest sequence number in the state; everything recorded later
 // has a higher one.
 func (s fakeState) seq() int {
-	n := 0
-	for _, c := range s.Calls {
-		n = max(n, c.Seq)
-	}
-	return n
+	// The server's counter, not the newest call: a handler takes its
+	// status or comment seq before its call is recorded, so the calls can
+	// lag behind.
+	return s.Seq
 }
 
 func (s fakeState) callsTo(method, path string) []call {

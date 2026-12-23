@@ -85,6 +85,9 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 
 // State is everything a test can assert on.
 type State struct {
+	// Seq is the newest sequence number handed out, including to statuses
+	// and comments whose call is not recorded yet.
+	Seq      int       `json:"seq"`
 	Calls    []Call    `json:"calls"`
 	Statuses []Status  `json:"statuses"`
 	Comments []Comment `json:"comments"`
@@ -582,7 +585,7 @@ func (s *server) newPull(ctx context.Context, req openPullRequest) (*PullRequest
 func (s *server) getState(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := State{Calls: slices.Clone(s.calls), Statuses: slices.Clone(s.statuses)}
+	st := State{Seq: s.seq, Calls: slices.Clone(s.calls), Statuses: slices.Clone(s.statuses)}
 	for _, c := range s.comments {
 		cc := *c
 		cc.History = slices.Clone(c.History)

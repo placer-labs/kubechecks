@@ -16,7 +16,8 @@ permissions: {}
 jobs:
   kind:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Above setup (image build, Argo CD, kubechecks) plus the tests' own 20m.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -49,10 +50,17 @@ jobs:
       # kubechecks into the cluster above, and runs the tests. The runner is
       # thrown away, so the cluster is kept for the log collection below.
       - name: Run e2e tests
+        timeout-minutes: 35
         run: make e2e E2E_KEEP_CLUSTER=1
 
+      # run.sh collects logs itself when the tests fail, but not when the
+      # step times out or the run is cancelled.
+      - name: Collect logs
+        if: failure() || cancelled()
+        run: make e2e-logs || true
+
       - name: Upload logs
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: e2e-artifacts
