@@ -6,15 +6,15 @@ templates:
 values: [basics.min-values.yaml]
 
 tests:
-  - it: defaults to latest image tag
+  - it: defaults to the fork's image
     template: templates/deployment.yaml
     asserts:
       - equal:
           path: metadata.labels["app.kubernetes.io/version"]
-          value: latest
+          value: placer-main
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/zapier/kubechecks:latest
+          value: ghcr.io/placer-labs/kubechecks:placer-main
 
   - it: should render
     template: templates/deployment.yaml
@@ -31,7 +31,7 @@ tests:
           of: Deployment
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/zapier/kubechecks:v1.0.0
+          value: ghcr.io/placer-labs/kubechecks:v1.0.0
       - equal:
           path: metadata.labels
           value:
@@ -137,7 +137,7 @@ tests:
             failureThreshold: 300
             httpGet:
               path: /live
-              port: http
+              port: admin
               scheme: HTTP
             periodSeconds: 5
             timeoutSeconds: 5
@@ -147,7 +147,7 @@ tests:
             failureThreshold: 200
             httpGet:
               path: /live
-              port: http
+              port: admin
               scheme: HTTP
             periodSeconds: 50
             successThreshold: 1
@@ -158,7 +158,7 @@ tests:
             failureThreshold: 100
             httpGet:
               path: /ready
-              port: http
+              port: admin
               scheme: HTTP
             periodSeconds: 10
             successThreshold: 1
@@ -245,7 +245,7 @@ tests:
           of: Deployment
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/zapier/kubechecks:2.0.0
+          value: ghcr.io/placer-labs/kubechecks:2.0.0
       - equal:
           path: metadata.labels
           value:
@@ -330,6 +330,8 @@ tests:
           value:
             - name: KUBECHECKS_SHUTDOWN_TIMEOUT
               value: 25s
+            - name: KUBECHECKS_ADMIN_ADDR
+              value: ":8081"
 
   - it: pins the image by digest when set
     template: templates/deployment.yaml
@@ -341,7 +343,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/zapier/kubechecks:v1.0.0@sha256:1111111111111111111111111111111111111111111111111111111111111111
+          value: ghcr.io/placer-labs/kubechecks:v1.0.0@sha256:1111111111111111111111111111111111111111111111111111111111111111
 
   - it: fits the app's shutdown drain inside the grace period
     template: templates/deployment.yaml

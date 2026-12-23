@@ -94,8 +94,11 @@ deployment:
 
   image:
     pullPolicy: Always
-    name: "ghcr.io/zapier/kubechecks"
-    tag: "latest"
+    # The fork's image, built from ./Dockerfile on every push to placer/main.
+    # The admin port and probes below need it; upstream images serve
+    # everything on 8080 only.
+    name: "ghcr.io/placer-labs/kubechecks"
+    tag: "placer-main"
     # Pin the image by digest (sha256:...). When set it is appended to the
     # tag (name:tag@digest), and the runtime pulls exactly that image.
     digest: ""
@@ -139,12 +142,25 @@ deployment:
 
   envFrom: []
 
+  # Port of the admin listener (/live, /ready, /metrics and, with
+  # pprof.enabled, /debug/pprof/). The probes use it. It is a container port
+  # only: neither the Service nor the Ingress exposes it, so reach it with
+  # kubectl port-forward. Set to null to probe the webhook port instead.
+  adminPort: 8081
+
+  # Go pprof profiles on the admin port, e.g.
+  #   kubectl port-forward deploy/kubechecks 8081 &
+  #   go tool pprof http://localhost:8081/debug/pprof/heap
+  pprof:
+    enabled: false
+
   # /live answers as soon as the HTTP server is up. /ready also waits for the
   # Application/ApplicationSet informer caches to sync, so a new pod gets no
   # webhooks until it can match them to apps.
   #
-  # The startup probe covers the slow part of boot (webhook registration, the
-  # first informer list), allowing up to 5 minutes. Once it passes, liveness
+  # The startup probe covers the slow part of boot (cloning schema and policy
+  # repos, the first informer list), allowing up to 5 minutes. Webhook
+  # registration runs after the listeners are up, so it no longer counts. Once it passes, liveness
   # restarts a hung pod after ~30s and readiness pulls it out of the Service
   # after ~30s, instead of the 5 minutes each used to take.
   startupProbe:
@@ -169,9 +185,14 @@ deployment:
   # finishes before the kubelet's SIGKILL. A KUBECHECKS_SHUTDOWN_TIMEOUT you
   # set in configMap.env, secrets.env or deployment.env takes precedence.
   #
+  # The timeout covers KUBECHECKS_SHUTDOWN_DELAY (default 5s, /ready fails but
+  # webhooks are still accepted while endpoints update), then the drain, then
+  # 5s for cancelled checks to report. Requests still queued, and checks cut
+  # off, get a PR comment asking to re-trigger them and an error status.
+  #
   # Spot/preemptible nodes give about 30s of notice in total, and GKE gives
   # regular pods only part of that during node shutdown. Lower this to match
-  # if checks are being cut off. A check cut off here re-runs on the next push.
+  # if checks are being cut off.
   terminationGracePeriodSeconds: 30
 
   volumes: []
