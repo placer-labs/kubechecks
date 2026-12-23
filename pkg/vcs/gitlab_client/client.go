@@ -2,6 +2,7 @@ package gitlab_client
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"net/http"
@@ -114,13 +115,12 @@ func (c *Client) GitCredentials(_ context.Context) (string, string, error) {
 // VerifyHook returns an err if the webhook isn't valid
 func (c *Client) VerifyHook(r *http.Request, secret string) ([]byte, error) {
 	// If we have a secret, and the secret doesn't match, return an error
-	if secret != "" && secret != r.Header.Get(GitlabTokenHeader) {
+	if secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get(GitlabTokenHeader))) != 1 {
 		return nil, fmt.Errorf("invalid secret")
 	}
 
 	// Else, download the request body for processing and return it
-
-	return io.ReadAll(r.Body)
+	return io.ReadAll(http.MaxBytesReader(nil, r.Body, vcs.MaxWebhookPayloadBytes))
 }
 
 var nilPr vcs.PullRequest

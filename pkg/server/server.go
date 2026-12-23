@@ -59,6 +59,10 @@ type Server struct {
 // does too, but an empty environment variable counts as unset.
 const AdminAddrOff = "off"
 
+// webhookReadHeaderTimeout bounds how long a client may take to send request
+// headers. Bodies are capped by size in VerifyHook.
+const webhookReadHeaderTimeout = 10 * time.Second
+
 // HTTPShutdownTimeout bounds closing the listener once the queue has drained.
 const HTTPShutdownTimeout = 3 * time.Second
 
@@ -203,6 +207,7 @@ func (s *Server) listenAdmin() (*http.Server, net.Listener, error) {
 func (s *Server) Start(ctx context.Context) error {
 	webhooks := echo.New()
 	webhooks.HideBanner = true
+	webhooks.Server.ReadHeaderTimeout = webhookReadHeaderTimeout
 	webhooks.Logger = lecho.New(log.Logger)
 
 	webhooks.Use(middleware.Recover())

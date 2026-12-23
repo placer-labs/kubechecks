@@ -46,7 +46,7 @@ func TestProcessReportsPanicsOnThePullRequest(t *testing.T) {
 	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, pkg.StatePanic).Return(nil)
 
 	cfg := config.ServerConfig{Identifier: "test", ArchiveCacheDir: t.TempDir()}
-	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: archive.NewManager(cfg, vcsClient)}
+	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: newArchiveManager(t, cfg, vcsClient)}
 	ce := NewCheckEvent(pr, ctr, nil, nil, nil)
 
 	err := ce.Process(context.Background())
@@ -72,7 +72,7 @@ func TestProcessDoesNotReportPanicsForASupersededCheck(t *testing.T) {
 	})
 
 	cfg := config.ServerConfig{Identifier: "test", ArchiveCacheDir: t.TempDir()}
-	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: archive.NewManager(cfg, vcsClient)}
+	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: newArchiveManager(t, cfg, vcsClient)}
 	ce := NewCheckEvent(pr, ctr, nil, nil, nil)
 
 	require.NotPanics(t, func() {
@@ -117,4 +117,11 @@ func TestRunnerRecordsPanicBeforeWaitReturns(t *testing.T) {
 	runner.Wait()
 
 	assert.Equal(t, pkg.StatePanic, note.WorstState())
+}
+
+func newArchiveManager(t *testing.T, cfg config.ServerConfig, vcsClient vcs.Client) *archive.Manager {
+	t.Helper()
+	m, err := archive.NewManager(cfg, vcsClient)
+	require.NoError(t, err)
+	return m
 }

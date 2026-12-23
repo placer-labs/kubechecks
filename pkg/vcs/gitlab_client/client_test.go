@@ -644,3 +644,20 @@ func TestClient_LoadHook_ForkUsesHeadSHA(t *testing.T) {
 	assert.Equal(t, "forksha", pr.HeadRef)
 	assert.Equal(t, "forksha", pr.SHA)
 }
+
+// Webhook bodies past the size cap are refused instead of read into memory.
+func TestVerifyHookCapsBodySize(t *testing.T) {
+	c := &Client{}
+	body := io.LimitReader(zeroReader{}, vcs.MaxWebhookPayloadBytes+1)
+	req := httptest.NewRequest(http.MethodPost, "/hooks/gitlab/project", body)
+	_, err := c.VerifyHook(req, "")
+	var tooLarge *http.MaxBytesError
+	assert.ErrorAs(t, err, &tooLarge)
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}

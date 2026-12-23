@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -138,7 +139,8 @@ func TestPersistentConcurrentCloneAndCleanup(t *testing.T) {
 }
 
 func TestPersistentShutdownTwice(t *testing.T) {
-	rm := NewPersistentRepoManager(config.ServerConfig{RepoCacheTTL: time.Hour}, t.TempDir())
+	rm, err := NewPersistentRepoManager(config.ServerConfig{RepoCacheTTL: time.Hour}, t.TempDir())
+	require.NoError(t, err)
 	assert.NotPanics(t, func() {
 		rm.Shutdown()
 		rm.Shutdown()
@@ -165,4 +167,14 @@ func TestEphemeralReleaseRemovesOnlyThatClone(t *testing.T) {
 
 	rm.Shutdown()
 	assert.NoDirExists(t, kept.Directory)
+}
+
+// A cache directory that cannot be created is an error for the caller, not
+// an exit from inside the library.
+func TestNewPersistentRepoManagerReturnsDirError(t *testing.T) {
+	file := t.TempDir() + "/file"
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+	_, err := NewPersistentRepoManager(config.ServerConfig{}, file+"/repos")
+	assert.Error(t, err)
 }

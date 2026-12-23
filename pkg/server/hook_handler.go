@@ -43,8 +43,11 @@ func (h *VCSHookHandler) AttachHandlers(grp *echo.Group) {
 	grp.POST(projectHookPath, h.groupHandler)
 }
 
+// queueFullPostTimeout bounds telling a PR that its check was not queued.
+const queueFullPostTimeout = 30 * time.Second
+
 func (h *VCSHookHandler) groupHandler(c echo.Context) error {
-	ctx := context.Background()
+	ctx := c.Request().Context()
 	log.Debug().Caller().Msg("Received hook request")
 	// Always verify, even if no secret (no op if no secret)
 	payload, err := h.ctr.VcsClient.VerifyHook(c.Request(), h.ctr.Config.WebhookSecret)
@@ -55,8 +58,8 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 
 	pr, err := h.ctr.VcsClient.ParseHook(ctx, c.Request(), payload)
 	if err != nil {
-		switch err {
-		case vcs.ErrInvalidType:
+		switch {
+		case errors.Is(err, vcs.ErrInvalidType):
 			log.Debug().Caller().Msg("Ignoring event, not a supported request")
 			return c.String(http.StatusOK, "Skipped")
 		default:
@@ -77,7 +80,7 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 	}
 
 	// Enqueue the check request (will be processed by worker)
-	if err := h.queueManager.Enqueue(ctx, queue.EnqueueParams{
+	if err := h.queueManager.Enqueue(context.WithoutCancel(ctx), queue.EnqueueParams{
 		PullRequest:     pr,
 		Container:       h.ctr,
 		Processors:      h.processors,
@@ -95,7 +98,7 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 		message := fmt.Sprintf("⚠️ Kubechecks is shutting down and could not accept this check request.\n\n"+
 			"Please re-trigger it by commenting `%s`.",
 			h.ctr.Config.ReplanCommentMessage)
-		postCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, postErr := h.ctr.VcsClient.PostMessage(postCtx, pr, vcs.WithReportMarker(h.ctr.Config.Identifier, message)); postErr != nil {
 			log.Error().
@@ -118,8 +121,11 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 			"The queue for this repository is full. Please try again later by commenting `%s`.",
 			h.ctr.Config.ReplanCommentMessage)
 
-		// Post message to VCS (non-blocking, best effort)
-		if _, postErr := h.ctr.VcsClient.PostMessage(ctx, pr, vcs.WithReportMarker(h.ctr.Config.Identifier, message)); postErr != nil {
+		// Best effort. GitHub gives up on a webhook after 10s, which cancels
+		// the request context, so the post gets its own deadline.
+		postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queueFullPostTimeout)
+		defer cancel()
+		if _, postErr := h.ctr.VcsClient.PostMessage(postCtx, pr, vcs.WithReportMarker(h.ctr.Config.Identifier, message)); postErr != nil {
 			log.Error().
 				Err(postErr).
 				Str("repo", pr.CloneURL).

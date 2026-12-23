@@ -18,6 +18,7 @@ import (
 )
 
 func (c *Client) VerifyHook(r *http.Request, secret string) ([]byte, error) {
+	r.Body = http.MaxBytesReader(nil, r.Body, vcs.MaxWebhookPayloadBytes)
 	// GitHub provides the SHA256 of the secret + payload body, so we extract the body and compare
 	// We have to split it like this as the ValidatePayload method consumes the request
 	if secret != "" {

@@ -68,11 +68,15 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 	// the REST API. The repo manager is created afterwards so it picks this up.
 	cfg.GitCreds = ctr.VcsClient.GitCredentials
 	ctr.Config = cfg
-	ctr.RepoManager = git.NewRepoManager(cfg)
+	if ctr.RepoManager, err = git.NewRepoManager(cfg); err != nil {
+		return ctr, errors.Wrap(err, "failed to create repo manager")
+	}
 
 	// Initialize archive manager for VCS archive downloads
 	log.Info().Msg("initializing archive manager for VCS archive downloads")
-	ctr.ArchiveManager = archive.NewManager(cfg, ctr.VcsClient)
+	if ctr.ArchiveManager, err = archive.NewManager(cfg, ctr.VcsClient); err != nil {
+		return ctr, errors.Wrap(err, "failed to create archive manager")
+	}
 
 	var kubeClient client.Interface
 
@@ -109,11 +113,11 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 
 	if cfg.MonitorAllApplications {
 		if err = buildAppsMap(ctx, ctr.ArgoClient, ctr.VcsToArgoMap); err != nil {
-			log.Fatal().Err(err).Msg("failed to build apps map")
+			return ctr, errors.Wrap(err, "failed to build apps map")
 		}
 
 		if err = buildAppSetsMap(ctx, ctr.ArgoClient, ctr.VcsToArgoMap); err != nil {
-			log.Fatal().Err(err).Msg("failed to build appsets map")
+			return ctr, errors.Wrap(err, "failed to build appsets map")
 		}
 	}
 

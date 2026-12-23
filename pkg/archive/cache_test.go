@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -20,7 +21,8 @@ func TestCacheRefCountWithConcurrentCallers(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewCache(Config{BaseDir: t.TempDir(), TTL: time.Nanosecond})
+	c, err := NewCache(Config{BaseDir: t.TempDir(), TTL: time.Nanosecond})
+	require.NoError(t, err)
 	defer c.Shutdown()
 
 	const sha = "deadbeef"
@@ -49,4 +51,14 @@ func TestCacheRefCountWithConcurrentCallers(t *testing.T) {
 
 	c.cleanupStaleArchives()
 	assert.NotContains(t, c.entries, sha)
+}
+
+// A cache directory that cannot be created is an error for the caller, not
+// an exit from inside the library.
+func TestNewCacheReturnsDirError(t *testing.T) {
+	file := t.TempDir() + "/file"
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+	_, err := NewCache(Config{BaseDir: file + "/archives"})
+	require.Error(t, err)
 }

@@ -22,7 +22,6 @@ import (
 	generatorsmocks "github.com/zapier/kubechecks/mocks/generator/mocks"
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
 	"github.com/zapier/kubechecks/pkg/affected_apps"
-	"github.com/zapier/kubechecks/pkg/archive"
 	"github.com/zapier/kubechecks/pkg/checks"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/container"
@@ -478,7 +477,7 @@ func TestProcessReleasesClonedRepos(t *testing.T) {
 	mockRM.On("Clone", ctx, mock.Anything, "HEAD").Return(cloned, nil)
 
 	cfg := config.ServerConfig{ArchiveCacheDir: t.TempDir()}
-	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: archive.NewManager(cfg, vcsClient)}
+	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: newArchiveManager(t, cfg, vcsClient)}
 	ce := NewCheckEvent(pr, ctr, mockRM, nil, nil)
 
 	_, err := ce.getRepo(ctx, cloneURL, "")

@@ -229,7 +229,7 @@ func setupLogOutput() {
 
 	// set logrus log level to overwrite the logs exporting from argo-cd package
 	logrusLevel := logrus.ErrorLevel
-	if viper.GetBool("persist_log_level") {
+	if viper.GetBool("persist-log-level") {
 		if log.Debug().Enabled() {
 			logrusLevel = logrus.DebugLevel
 		}

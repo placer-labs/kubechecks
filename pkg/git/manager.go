@@ -78,15 +78,15 @@ type EphemeralRepoManager struct {
 // NewRepoManager creates a new repository manager based on configuration
 // If RepoCacheEnabled is true, returns PersistentRepoManager
 // Otherwise returns EphemeralRepoManager for backward compatibility
-func NewRepoManager(cfg config.ServerConfig) RepoManager {
+func NewRepoManager(cfg config.ServerConfig) (RepoManager, error) {
 	if cfg.RepoCacheEnabled {
 		return NewPersistentRepoManager(cfg, cfg.RepoCacheDir)
 	}
-	return NewEphemeralRepoManager(cfg)
+	return NewEphemeralRepoManager(cfg), nil
 }
 
 // NewPersistentRepoManager creates a persistent repository cache manager
-func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) *PersistentRepoManager {
+func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) (*PersistentRepoManager, error) {
 	rm := &PersistentRepoManager{
 		repos:         make(map[string]*PersistentRepo),
 		persistentDir: persistentDir,
@@ -96,7 +96,7 @@ func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) *Pe
 
 	// Create persistent directory if it doesn't exist
 	if err := os.MkdirAll(persistentDir, 0o700); err != nil {
-		log.Fatal().Err(err).Str("dir", persistentDir).Msg("failed to create persistent repo directory")
+		return nil, errors.Wrapf(err, "failed to create persistent repo directory %s", persistentDir)
 	}
 
 	log.Info().
@@ -110,7 +110,7 @@ func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) *Pe
 	// Start metrics update routine
 	go rm.startMetricsUpdateRoutine()
 
-	return rm
+	return rm, nil
 }
 
 // NewEphemeralRepoManager creates a legacy ephemeral repository manager

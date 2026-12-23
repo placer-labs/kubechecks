@@ -2,6 +2,7 @@ package github_client
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,4 +94,24 @@ func TestParseHook_IssueComment(t *testing.T) {
 			assert.Equal(t, 9, pr.CheckID)
 		})
 	}
+}
+
+// Webhook bodies past the size cap are refused instead of read into memory.
+func TestVerifyHookCapsBodySize(t *testing.T) {
+	c := &Client{}
+	for _, secret := range []string{"", "s3cret"} {
+		body := io.LimitReader(zeroReader{}, vcs.MaxWebhookPayloadBytes+1)
+		req := httptest.NewRequest(http.MethodPost, "/hooks/github/project", body)
+		req.Header.Set("Content-Type", "application/json")
+		_, err := c.VerifyHook(req, secret)
+		var tooLarge *http.MaxBytesError
+		assert.ErrorAs(t, err, &tooLarge, "secret %q", secret)
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }
