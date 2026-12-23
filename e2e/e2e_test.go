@@ -134,10 +134,6 @@ greeting: changed-through-ref
 		{"pull_request", pullRequestEvent(pr, "opened")},
 		{"issue_comment", commentEvent(pr, "kubechecks again")},
 	} {
-		if i == 1 {
-			// TODO: drop once fix/package-app-shared-state (0521cdd) is merged.
-			knownBug(t, "packageapp", "the first render rewrote the app's $ref value files in place (pkg/argo_client/manifests.go packageApp)")
-		}
 		since := e.state(t).seq()
 		e.trigger(t, trigger.event, trigger.payload)
 		r := e.waitForCheck(t, pr, since)

@@ -42,12 +42,6 @@ secrets:
   create: true
 
 deployment:
-  # The chart defaults args to ["controller"], which assumes an image whose
-  # ENTRYPOINT is the binary. The image built from ./Dockerfile only has
-  # CMD ["/app/kubechecks", "controller"], so those args replace the whole
-  # command and the container fails with `exec: "controller": executable file
-  # not found`. Give the full command until the two agree.
-  args: ["/app/kubechecks", "controller"]
   image:
     name: kubechecks-e2e/kubechecks
     tag: dev
