@@ -20,7 +20,7 @@ const MaxCommentLength = 1_000_000
 func (c *Client) MaxCommentLength() int { return MaxCommentLength }
 
 func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message string) (*msg.Message, error) {
-	_, span := tracer.Start(ctx, "PostMessage")
+	ctx, span := tracer.Start(ctx, "PostMessage")
 	defer span.End()
 
 	if len(message) > MaxCommentLength {
@@ -32,7 +32,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 		pr.FullName, int64(pr.CheckID),
 		&gitlab.CreateMergeRequestNoteOptions{
 			Body: pkg.Pointer(message),
-		})
+		}, gitlab.WithContext(ctx))
 	if err != nil {
 		telemetry.SetError(span, err, "Create Merge Request Note")
 		return nil, errors.Wrap(err, "could not post message to MR")
@@ -42,7 +42,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 }
 
 func (c *Client) hideOutdatedMessages(ctx context.Context, projectName string, mergeRequestID int, notes []*gitlab.Note) error {
-	_, span := tracer.Start(ctx, "HideOutdatedMessages")
+	ctx, span := tracer.Start(ctx, "HideOutdatedMessages")
 	defer span.End()
 
 	log.Debug().Caller().Str("projectName", projectName).Int("mr", mergeRequestID).Msg("hiding outdated comments")
@@ -65,7 +65,7 @@ func (c *Client) hideOutdatedMessages(ctx context.Context, projectName string, m
 
 		_, _, err := c.c.Notes.UpdateMergeRequestNote(projectName, int64(mergeRequestID), note.ID, &gitlab.UpdateMergeRequestNoteOptions{
 			Body: &newBody,
-		})
+		}, gitlab.WithContext(ctx))
 
 		if err != nil {
 			telemetry.SetError(span, err, "Hide Existing Merge Request Check Note")
@@ -136,7 +136,7 @@ func (c *Client) addNote(ctx context.Context, pr vcs.PullRequest, body string) e
 
 // Iterate over all comments for the Merge Request, deleting any from the authenticated user
 func (c *Client) pruneOldComments(ctx context.Context, projectName string, mrID int, notes []*gitlab.Note) error {
-	_, span := tracer.Start(ctx, "pruneOldComments")
+	ctx, span := tracer.Start(ctx, "pruneOldComments")
 	defer span.End()
 
 	log.Debug().Caller().Str("projectName", projectName).Int("mr", mrID).Msg("deleting outdated comments")
@@ -144,7 +144,7 @@ func (c *Client) pruneOldComments(ctx context.Context, projectName string, mrID 
 	for _, note := range notes {
 		if vcs.IsOwnReport(note.Author.Username, note.Body, c.username, c.cfg.Identifier) {
 			log.Debug().Caller().Int("mr", mrID).Int("note", int(note.ID)).Msg("deleting old comment")
-			_, err := c.c.Notes.DeleteMergeRequestNote(projectName, int64(mrID), note.ID)
+			_, err := c.c.Notes.DeleteMergeRequestNote(projectName, int64(mrID), note.ID, gitlab.WithContext(ctx))
 			if err != nil {
 				telemetry.SetError(span, err, "Prune Old Comments")
 				return fmt.Errorf("could not delete old comment: %w", err)
@@ -155,7 +155,7 @@ func (c *Client) pruneOldComments(ctx context.Context, projectName string, mrID 
 }
 
 func (c *Client) TidyOutdatedComments(ctx context.Context, pr vcs.PullRequest) error {
-	_, span := tracer.Start(ctx, "TidyOutdatedMessages")
+	ctx, span := tracer.Start(ctx, "TidyOutdatedMessages")
 	defer span.End()
 
 	log.Debug().Caller().Msg("Tidying outdated comments")
@@ -171,7 +171,7 @@ func (c *Client) TidyOutdatedComments(ctx context.Context, pr vcs.PullRequest) e
 			ListOptions: gitlab.ListOptions{
 				Page: int64(nextPage),
 			},
-		})
+		}, gitlab.WithContext(ctx))
 
 		if err != nil {
 			telemetry.SetError(span, err, "Tidy Outdated Comments")

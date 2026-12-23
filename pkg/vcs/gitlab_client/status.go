@@ -52,14 +52,21 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 			// There are pipelines but we didn't match any - retry with backoff
 			log.Debug().Caller().Int("pipeline_count", len(pipelines)).Msg("pipelines exist but none matched, retrying...")
 
+			// leave half of any deadline for setting the status itself
+			waitCtx := ctx
+			if deadline, ok := ctx.Deadline(); ok {
+				var cancel context.CancelFunc
+				waitCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+				defer cancel()
+			}
 			getStatusFn := func() error {
-				pipelineStatus = c.GetLastPipelinesForCommit(ctx, pr.FullName, pr.SHA)
+				pipelineStatus = c.GetLastPipelinesForCommit(waitCtx, pr.FullName, pr.SHA)
 				if pipelineStatus == nil {
 					return errNoPipelineStatus
 				}
 				return nil
 			}
-			retryErr := backoff.Retry(getStatusFn, configureBackOff())
+			retryErr := backoff.Retry(getStatusFn, backoff.WithContext(configureBackOff(), waitCtx))
 			if retryErr != nil {
 				log.Debug().Msg("could not find matching pipeline after retries")
 			}
@@ -81,7 +88,7 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 		Str("kubechecks_status", description).
 		Str("gitlab_status", string(status.State)).
 		Msg("gitlab client: updating commit status")
-	_, setErr := c.setCommitStatus(pr.FullName, pr.SHA, status)
+	_, setErr := c.setCommitStatus(ctx, pr.FullName, pr.SHA, status)
 	if setErr != nil {
 		log.Error().Err(setErr).Str("project", pr.FullName).Msg("gitlab client: could not set commit status")
 		return setErr
@@ -103,8 +110,8 @@ func convertState(state pkg.CommitState) gitlab.BuildStateValue {
 	return gitlab.Failed
 }
 
-func (c *Client) setCommitStatus(projectWithNS string, commitSHA string, status *gitlab.SetCommitStatusOptions) (*gitlab.CommitStatus, error) {
-	commitStatus, _, err := c.c.Commits.SetCommitStatus(projectWithNS, commitSHA, status)
+func (c *Client) setCommitStatus(ctx context.Context, projectWithNS string, commitSHA string, status *gitlab.SetCommitStatusOptions) (*gitlab.CommitStatus, error) {
+	commitStatus, _, err := c.c.Commits.SetCommitStatus(projectWithNS, commitSHA, status, gitlab.WithContext(ctx))
 	return commitStatus, err
 }
 

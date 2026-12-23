@@ -30,14 +30,13 @@ type Client struct {
 }
 
 type GLClient struct {
-	Client          *gitlab.Client // Underlying GitLab client for direct API access
-	MergeRequests   MergeRequestsServices
-	RepositoryFiles RepositoryFilesServices
-	Notes           NotesServices
-	Discussions     DiscussionsServices
-	Pipelines       PipelinesServices
-	Projects        ProjectsServices
-	Commits         CommitsServices
+	Client        *gitlab.Client // Underlying GitLab client for direct API access
+	MergeRequests MergeRequestsServices
+	Notes         NotesServices
+	Discussions   DiscussionsServices
+	Pipelines     PipelinesServices
+	Projects      ProjectsServices
+	Commits       CommitsServices
 }
 
 var ErrNoToken = errors.New("gitlab token needs to be set")
@@ -65,21 +64,20 @@ func CreateGitlabClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 		return nil, errors.Wrapf(err, "could not create Gitlab client")
 	}
 
-	user, _, err := c.Users.CurrentUser()
+	user, _, err := c.Users.CurrentUser(gitlab.WithContext(ctx))
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get current user")
 	}
 
 	client := &Client{
 		c: &GLClient{
-			Client:          c,
-			MergeRequests:   &MergeRequestsService{c.MergeRequests},
-			RepositoryFiles: &RepositoryFilesService{c.RepositoryFiles},
-			Notes:           &NotesService{c.Notes},
-			Discussions:     &DiscussionsService{c.Discussions},
-			Projects:        &ProjectsService{c.Projects},
-			Commits:         &CommitsService{c.Commits},
-			Pipelines:       &PipelinesService{c.Pipelines},
+			Client:        c,
+			MergeRequests: &MergeRequestsService{c.MergeRequests},
+			Notes:         &NotesService{c.Notes},
+			Discussions:   &DiscussionsService{c.Discussions},
+			Projects:      &ProjectsService{c.Projects},
+			Commits:       &CommitsService{c.Commits},
+			Pipelines:     &PipelinesService{c.Pipelines},
 		},
 		cfg:      cfg,
 		username: user.Username,
@@ -254,7 +252,7 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 		return nilPr, errors.Wrap(err, "failed to parse merge request number")
 	}
 
-	project, _, err := c.c.Projects.GetProject(repoPath, nil)
+	project, _, err := c.c.Projects.GetProject(repoPath, nil, gitlab.WithContext(ctx))
 	if err != nil {
 		return nilPr, errors.Wrapf(err, "failed to get project '%s'", repoPath)
 	}
