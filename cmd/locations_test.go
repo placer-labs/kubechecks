@@ -25,6 +25,8 @@ func (f *fakeCloner) Clone(_ context.Context, cloneUrl, branchName string) (*git
 	return f.result, f.err
 }
 
+func (f *fakeCloner) Update(context.Context, *git.Repo) error { return nil }
+
 func TestMaybeCloneGitUrl_NonGitUrl(t *testing.T) {
 	ctx := context.TODO()
 

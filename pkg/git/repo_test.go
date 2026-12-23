@@ -81,7 +81,7 @@ func TestRepoGetRemoteHead(t *testing.T) {
 	cfg := config.ServerConfig{}
 	ctx := context.TODO()
 
-	repo := New(cfg, "https://github.com/zapier/kubechecks.git", "")
+	repo := New(cfg, newLocalRemote(t, "gh-pages"), "")
 	repo.BranchName = "gh-pages"
 	err := repo.Clone(ctx)
 	require.NoError(t, err)

@@ -594,45 +594,41 @@ func (r *Repo) CreateTempBranch(ctx context.Context, prIdentifier, commitSHA str
 	return tempBranch, nil
 }
 
-// CleanupTempBranch removes a temporary branch and returns to the base branch
-func (r *Repo) CleanupTempBranch(ctx context.Context, tempBranch, baseBranch string) error {
-	_, span := tracer.Start(ctx, "CleanupTempBranch")
+// RemoveTempBranch deletes a check's temp branch. If it is still checked out,
+// HEAD is first detached at the same commit, so the working copy, which other
+// checks may be reading, does not change.
+func (r *Repo) RemoveTempBranch(ctx context.Context, tempBranch string) error {
+	_, span := tracer.Start(ctx, "RemoveTempBranch")
 	defer span.End()
 
 	if tempBranch == "" {
 		return nil
 	}
 
-	log.Debug().
-		Caller().
-		Str("temp_branch", tempBranch).
-		Str("base_branch", baseBranch).
-		Msg("cleaning up temporary branch")
-
-	// Checkout base branch first using go-git
-	if err := r.Checkout(baseBranch); err != nil {
-		log.Warn().Err(err).Msg("failed to checkout base branch during cleanup")
-		// Continue with cleanup anyway
-	}
-
-	// Delete the temp branch using go-git
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		log.Warn().Err(err).Msg("failed to open repository for branch cleanup")
 		return errors.Wrap(err, "failed to open repository")
 	}
 
-	// Delete the branch reference
 	branchRef := plumbing.NewBranchReferenceName(tempBranch)
+	head, err := repo.Storer.Reference(plumbing.HEAD)
+	if err != nil {
+		return errors.Wrap(err, "failed to read HEAD")
+	}
+	if head.Type() == plumbing.SymbolicReference && head.Target() == branchRef {
+		if err := r.detachHead(); err != nil {
+			return errors.Wrap(err, "failed to detach HEAD")
+		}
+	}
+
 	if err := repo.Storer.RemoveReference(branchRef); err != nil {
-		log.Warn().Err(err).Msg("failed to delete temp branch")
 		return errors.Wrapf(err, "failed to delete temp branch %s", tempBranch)
 	}
 
 	log.Debug().
 		Caller().
 		Str("temp_branch", tempBranch).
-		Msg("temporary branch cleaned up successfully")
+		Msg("temporary branch removed")
 
 	return nil
 }
@@ -691,4 +687,18 @@ func sanitizeBranchName(name string) string {
 	sanitized = strings.Trim(sanitized, "-")
 
 	return sanitized
+}
+
+// detachHead points HEAD straight at its current commit, leaving the working
+// copy as it is.
+func (r *Repo) detachHead() error {
+	repo, err := gogit.PlainOpen(r.Directory)
+	if err != nil {
+		return errors.Wrap(err, "failed to open repository")
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return errors.Wrap(err, "failed to resolve HEAD")
+	}
+	return repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, head.Hash()))
 }

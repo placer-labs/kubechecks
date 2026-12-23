@@ -68,6 +68,8 @@ type CheckEvent struct {
 	aiReviewChecker AIReviewChecker // runs separately, posts its own comment
 	repoLock        sync.Mutex
 	clonedRepos     map[repoKey]*git.Repo
+	// managedRepos are the repos repoManager handed out, released when the check ends
+	managedRepos []*git.Repo
 
 	addedAppsSet     map[string]v1alpha1.Application
 	addedAppsSetLock sync.Mutex
@@ -92,6 +94,7 @@ type CheckEvent struct {
 
 type repoManager interface {
 	Clone(ctx context.Context, cloneURL, branchName string) (*git.Repo, error)
+	Release(ctx context.Context, repo *git.Repo)
 }
 
 func generateMatcher(ce *CheckEvent, repo *git.Repo) error {
@@ -302,6 +305,7 @@ func (ce *CheckEvent) getRepo(ctx context.Context, cloneURL, branchName string) 
 	}
 
 	ce.clonedRepos[reposKey] = repo
+	ce.managedRepos = append(ce.managedRepos, repo)
 
 	// if we cloned 'HEAD', figure out its original branch and store a copy of the repo there
 	if branchName == "HEAD" {
@@ -331,7 +335,18 @@ func (ce *CheckEvent) getRepo(ctx context.Context, cloneURL, branchName string) 
 }
 
 func (ce *CheckEvent) Process(ctx context.Context) error {
+	defer ce.releaseRepos(context.WithoutCancel(ctx))
 	return ce.settle(ctx, ce.process(ctx))
+}
+
+// releaseRepos hands back every repo this check got from the repo manager.
+func (ce *CheckEvent) releaseRepos(ctx context.Context) {
+	ce.repoLock.Lock()
+	defer ce.repoLock.Unlock()
+	for _, repo := range ce.managedRepos {
+		ce.repoManager.Release(ctx, repo)
+	}
+	ce.managedRepos = nil
 }
 
 func (ce *CheckEvent) settle(ctx context.Context, err error) error {

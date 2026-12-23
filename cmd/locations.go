@@ -38,8 +38,11 @@ func processLocations(ctx context.Context, ctr container.Container, locations []
 	return nil
 }
 
+// cloner hands out repos. Location repos are kept for the life of the process
+// and never released, so the repo cache does not expire them.
 type cloner interface {
 	Clone(ctx context.Context, cloneUrl, branchName string) (*git.Repo, error)
+	Update(ctx context.Context, repo *git.Repo) error
 }
 
 var ErrCannotUseQueryWithFilePath = errors.New("relative and absolute file paths cannot have query parameters")
@@ -99,7 +102,7 @@ func maybeCloneGitUrl(ctx context.Context, repoManager cloner, repoRefreshDurati
 						Str("url", repo.CloneURL).
 						Msg("successfully re-cloned repo")
 				} else {
-					if err := repo.Update(ctx); err != nil {
+					if err := repoManager.Update(ctx, repo); err != nil {
 						log.Warn().
 							Err(err).
 							Str("path", repo.Directory).
