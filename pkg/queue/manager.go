@@ -20,8 +20,9 @@ import (
 var ErrShuttingDown = pkg.ErrShuttingDown
 
 // DefaultCancelGrace is how long Shutdown waits, after cancelling the checks
-// still running at its deadline, for them to report their final status.
-const DefaultCancelGrace = 5 * time.Second
+// still running at its deadline, for them to unwind and report their final
+// status (which takes up to 4s on its own).
+const DefaultCancelGrace = 8 * time.Second
 
 // droppedNotifyTimeout bounds posting the "request dropped" comments.
 const droppedNotifyTimeout = 5 * time.Second
@@ -178,14 +179,15 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 		Timestamp:       time.Now(),
 	}
 
-	queue.supersede(params.PullRequest)
-
 	// Hold the read lock while sending, so Shutdown (which takes the write
 	// lock to set closing) can't close the queue between the check and the
-	// send. The send doesn't block.
+	// send. The send doesn't block. Supersede only once the request is
+	// accepted: during shutdown it would cancel a running check for a
+	// commit that will then not be checked either.
 	qm.mu.RLock()
 	sent, closing := false, qm.closing
 	if !closing {
+		queue.supersede(params.PullRequest)
 		select {
 		case queue.queue <- request:
 			sent = true

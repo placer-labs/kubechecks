@@ -178,3 +178,34 @@ func TestShutdownNotifiesQueuedRequestsRightAway(t *testing.T) {
 	default:
 	}
 }
+
+// A push during shutdown is turned away, so it must not cancel the running
+// check for the previous commit either, or neither commit gets checked.
+func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
+	started := make(chan vcs.PullRequest, 1)
+	causes := make(chan error, 1)
+	qm := NewQueueManager(Config{CancelGrace: time.Second}, blockingCheck(started, causes))
+
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- qm.Shutdown(ctx) }()
+	require.Eventually(t, func() bool {
+		qm.mu.RLock()
+		defer qm.mu.RUnlock()
+		return qm.closing
+	}, time.Second, 5*time.Millisecond)
+
+	assert.ErrorIs(t, qm.Enqueue(context.Background(), prAt("two")), ErrShuttingDown)
+	select {
+	case cause := <-causes:
+		t.Fatalf("running check was cancelled: %v", cause)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	cancel()
+	<-shutdownDone
+	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
+}

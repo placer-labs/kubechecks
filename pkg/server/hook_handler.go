@@ -85,8 +85,8 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 	}); errors.Is(err, queue.ErrShuttingDown) {
 		// This pod is going away and readiness already reports it, so this
 		// webhook was routed here before the endpoints caught up. Tell the
-		// PR, and answer 503 so the delivery shows as failed and can be
-		// redelivered.
+		// PR. Answer 503 only if that failed: GitLab disables a project hook
+		// after a few failed deliveries in a row, and GitHub doesn't retry.
 		log.Warn().
 			Str("repo", pr.CloneURL).
 			Int("check_id", pr.CheckID).
@@ -103,8 +103,9 @@ func (h *VCSHookHandler) groupHandler(c echo.Context) error {
 				Str("repo", pr.CloneURL).
 				Int("check_id", pr.CheckID).
 				Msg("failed to post shutting-down message to VCS")
+			return c.String(http.StatusServiceUnavailable, "Shutting down")
 		}
-		return c.String(http.StatusServiceUnavailable, "Shutting down")
+		return c.String(http.StatusAccepted, "Shutting down - user notified")
 	} else if err != nil {
 		// Queue is full - notify user via VCS comment
 		log.Warn().
