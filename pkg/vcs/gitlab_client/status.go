@@ -52,14 +52,21 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 			// There are pipelines but we didn't match any - retry with backoff
 			log.Debug().Caller().Int("pipeline_count", len(pipelines)).Msg("pipelines exist but none matched, retrying...")
 
+			// leave half of any deadline for setting the status itself
+			waitCtx := ctx
+			if deadline, ok := ctx.Deadline(); ok {
+				var cancel context.CancelFunc
+				waitCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+				defer cancel()
+			}
 			getStatusFn := func() error {
-				pipelineStatus = c.GetLastPipelinesForCommit(ctx, pr.FullName, pr.SHA)
+				pipelineStatus = c.GetLastPipelinesForCommit(waitCtx, pr.FullName, pr.SHA)
 				if pipelineStatus == nil {
 					return errNoPipelineStatus
 				}
 				return nil
 			}
-			retryErr := backoff.Retry(getStatusFn, backoff.WithContext(configureBackOff(), ctx))
+			retryErr := backoff.Retry(getStatusFn, backoff.WithContext(configureBackOff(), waitCtx))
 			if retryErr != nil {
 				log.Debug().Msg("could not find matching pipeline after retries")
 			}

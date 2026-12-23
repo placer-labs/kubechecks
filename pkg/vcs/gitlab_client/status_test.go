@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,4 +113,25 @@ func TestNoteCallsHonourContextWhenGitLabHangs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Waiting for a pipeline that never matches must still leave time to set the
+// status before the deadline.
+func TestCommitStatusIsSetAfterPipelineWaitRunsOut(t *testing.T) {
+	var set atomic.Bool
+	c := newTestStatusClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pipelines") {
+			_, _ = w.Write([]byte(`[{"id":1,"source":"push"}]`))
+			return
+		}
+		set.Store(true)
+		_, _ = w.Write([]byte(`{"id":1}`))
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := c.CommitStatus(ctx, vcs.PullRequest{FullName: "org/repo", SHA: "abc"}, pkg.StateSuccess)
+
+	require.NoError(t, err)
+	assert.True(t, set.Load())
 }
