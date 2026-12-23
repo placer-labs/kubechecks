@@ -292,10 +292,12 @@ func cloneLists(m map[string][]string) map[string][]string {
 }
 
 // clone returns a deep copy, including the Applications, so callers can read
-// and modify it without affecting d.
+// and modify it without affecting d. The Applications' status is left out:
+// checks don't read it, and it is most of each object.
 func (d *AppDirectory) clone() *AppDirectory {
 	apps := make(map[string]v1alpha1.Application, len(d.appsMap))
 	for name, app := range d.appsMap {
+		app.Status = v1alpha1.ApplicationStatus{}
 		apps[name] = *app.DeepCopy()
 	}
 	return &AppDirectory{

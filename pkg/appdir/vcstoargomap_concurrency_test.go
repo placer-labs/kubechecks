@@ -143,3 +143,29 @@ func TestUnion_DoesNotShareBackingArrays(t *testing.T) {
 	assert.Equal(t, "", a.appDirs["apps/shared"][:2][1])
 	assert.Equal(t, []string{"app-a", "app-b", "app-c"}, joined.appDirs["apps/shared"])
 }
+
+// A zero VcsToArgoMap (as in container.Container{}) has no lock; reads on it
+// must return nothing rather than panic.
+func TestVcsToArgoMap_ZeroValueReads(t *testing.T) {
+	var v2a VcsToArgoMap
+	assert.Equal(t, 0, v2a.GetAppsInRepo(concurrencyRepo).AppsCount())
+	assert.Equal(t, 0, v2a.GetAppSetsInRepo(concurrencyRepo).Count())
+	assert.Equal(t, 0, v2a.WalkKustomizeApps(concurrencyRepo, fstest.MapFS{}).AppsCount())
+	assert.Empty(t, v2a.GetVcsRepos())
+	assert.Equal(t, 0, v2a.RepoCount())
+}
+
+// Snapshots leave out status, which checks don't read and which is most of
+// each object.
+func TestVcsToArgoMap_SnapshotsOmitStatus(t *testing.T) {
+	v2a := NewVcsToArgoMap("vcs-username")
+	app := newTestApp("app-1", "apps/app-1")
+	app.Status.Resources = []v1alpha1.ResourceStatus{{Name: "cm"}}
+	v2a.AddApp(app)
+	appSet := newTestAppSet("set-1", "apps/set-1")
+	appSet.Status.Resources = []v1alpha1.ResourceStatus{{Name: "app"}}
+	v2a.AddAppSet(appSet)
+
+	assert.Empty(t, v2a.GetAppsInRepo(concurrencyRepo).appsMap["app-1"].Status.Resources)
+	assert.Empty(t, v2a.GetAppSetsInRepo(concurrencyRepo).appSetsMap["set-1"].Status.Resources)
+}
