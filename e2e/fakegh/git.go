@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +29,37 @@ var gitEnv = []string{
 	"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@example.com",
 	"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
 	"GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent",
+}
+
+var (
+	refPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+// validRef rejects anything but a plain branch name or commit SHA. The values
+// come from HTTP requests and end up as git arguments, where a leading "-"
+// would be read as an option.
+func validRef(ref string) error {
+	if !refPattern.MatchString(ref) || strings.Contains(ref, "..") {
+		return fmt.Errorf("invalid ref %q", ref)
+	}
+	return nil
+}
+
+func validSHA(sha string) error {
+	if !shaPattern.MatchString(sha) {
+		return fmt.Errorf("invalid commit SHA %q", sha)
+	}
+	return nil
+}
+
+// validPath rejects paths that leave the repository, could be read as an
+// option, or would break update-index's comma-separated --cacheinfo.
+func validPath(p string) error {
+	if !filepath.IsLocal(p) || strings.HasPrefix(p, "-") || strings.ContainsAny(p, ",\n") {
+		return fmt.Errorf("invalid path %q", p)
+	}
+	return nil
 }
 
 func (g *gitRepo) git(ctx context.Context, stdin []byte, args ...string) (string, error) {
@@ -90,6 +122,25 @@ func initRepo(ctx context.Context, dir, src string, branches ...string) (*gitRep
 // commit, and points branch at the result. An empty parent starts from an
 // empty tree.
 func (g *gitRepo) commit(ctx context.Context, parent, branch, message string, files map[string][]byte, deletes []string) (string, error) {
+	if err := validRef(branch); err != nil {
+		return "", err
+	}
+	if parent != "" {
+		if err := validSHA(parent); err != nil {
+			return "", err
+		}
+	}
+	for p := range files {
+		if err := validPath(p); err != nil {
+			return "", err
+		}
+	}
+	for _, p := range deletes {
+		if err := validPath(p); err != nil {
+			return "", err
+		}
+	}
+
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
@@ -168,12 +219,18 @@ func (g *gitRepo) changedFiles(ctx context.Context, base, head string) ([]string
 }
 
 func (g *gitRepo) revParse(ctx context.Context, rev string) (string, error) {
+	if err := validRef(rev); err != nil {
+		return "", err
+	}
 	return g.git(ctx, nil, "rev-parse", "--verify", rev+"^{commit}")
 }
 
 // zipball returns what GitHub's zipball endpoint returns: the tree at sha
 // inside a single "<owner>-<repo>-<short sha>/" directory.
 func (g *gitRepo) zipball(ctx context.Context, prefix, sha string) ([]byte, error) {
+	if err := validSHA(sha); err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, "git", "--git-dir", g.dir, "archive", "--format=zip", "--prefix="+prefix+"/", sha)
 	cmd.Env = append(os.Environ(), gitEnv...)
 	var stdout, stderr bytes.Buffer

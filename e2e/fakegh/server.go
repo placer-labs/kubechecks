@@ -293,6 +293,10 @@ func (s *server) getZipball(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sha := r.PathValue("sha")
+	if validSHA(sha) != nil {
+		notFound(w)
+		return
+	}
 
 	var delay time.Duration
 	s.mu.Lock()
