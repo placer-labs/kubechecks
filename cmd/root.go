@@ -150,6 +150,9 @@ func init() {
 	durationFlag(flags, "shutdown-timeout", "How long to wait for in-flight checks and the HTTP server on SIGTERM. Keep it below the pod's terminationGracePeriodSeconds.",
 		newDurationOpts().
 			withDefault(30*time.Second))
+	durationFlag(flags, "shutdown-delay", "How long to keep accepting webhooks after SIGTERM while /ready fails, so the Service and ingress stop routing to the pod first. Counts against shutdown-timeout.",
+		newDurationOpts().
+			withDefault(5*time.Second))
 	stringFlag(flags, "identifier", "Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances.",
 		newStringOpts().
 			withDefault(""))

@@ -15,6 +15,18 @@ import (
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
+// ErrShuttingDown is returned by Enqueue once Shutdown has started, and is the
+// cancellation cause of checks still running when the shutdown deadline hits.
+var ErrShuttingDown = pkg.ErrShuttingDown
+
+// DefaultCancelGrace is how long Shutdown waits, after cancelling the checks
+// still running at its deadline, for them to unwind and report their final
+// status (which takes up to 4s on its own).
+const DefaultCancelGrace = 8 * time.Second
+
+// droppedNotifyTimeout bounds posting the "request dropped" comments.
+const droppedNotifyTimeout = 5 * time.Second
+
 // AIReviewChecker is the interface for the AI review checker (mirrors events.AIReviewChecker).
 type AIReviewChecker interface {
 	Check(ctx context.Context, request checks.Request) (vcs.AIReviewResult, error)
@@ -63,8 +75,11 @@ type QueueManager struct {
 	checkTimeout time.Duration
 	processFunc  ProcessFunc
 	rootCtx      context.Context
-	cancelAll    context.CancelFunc
+	cancelAll    context.CancelCauseFunc
 	cancelGrace  time.Duration
+	// closing is set by Shutdown under mu; Enqueue checks it under mu, so no
+	// request is accepted after the queues have been told to stop.
+	closing bool
 }
 
 // Config holds queue manager configuration
@@ -81,10 +96,10 @@ func NewQueueManager(cfg Config, processFunc ProcessFunc) *QueueManager {
 		cfg.QueueSize = 100 // Default buffer size
 	}
 	if cfg.CancelGrace <= 0 {
-		cfg.CancelGrace = 3 * time.Second
+		cfg.CancelGrace = DefaultCancelGrace
 	}
 
-	rootCtx, cancelAll := context.WithCancel(context.Background())
+	rootCtx, cancelAll := context.WithCancelCause(context.Background())
 	return &QueueManager{
 		rootCtx:      rootCtx,
 		cancelAll:    cancelAll,
@@ -123,6 +138,10 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 	if !exists {
 		// Slow path: write lock to create queue
 		qm.mu.Lock()
+		if qm.closing {
+			qm.mu.Unlock()
+			return ErrShuttingDown
+		}
 		// Double-check in case another goroutine created it while we were waiting for the lock
 		queue, exists = qm.queues[repoKey]
 		if !exists {
@@ -160,11 +179,27 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 		Timestamp:       time.Now(),
 	}
 
-	queue.supersede(params.PullRequest)
+	// Hold the read lock while sending, so Shutdown (which takes the write
+	// lock to set closing) can't close the queue between the check and the
+	// send. The send doesn't block. Supersede only once the request is
+	// accepted: during shutdown it would cancel a running check for a
+	// commit that will then not be checked either.
+	qm.mu.RLock()
+	sent, closing := false, qm.closing
+	if !closing {
+		queue.supersede(params.PullRequest)
+		select {
+		case queue.queue <- request:
+			sent = true
+		default:
+		}
+	}
+	qm.mu.RUnlock()
 
-	// Try to enqueue (non-blocking)
-	select {
-	case queue.queue <- request:
+	switch {
+	case closing:
+		return ErrShuttingDown
+	case sent:
 		repoWorkerRequestsTotal.Inc()
 		repoWorkerQueueSize.WithLabelValues(repoKey).Set(float64(len(queue.queue)))
 		qm.updateTotalQueueMetrics()
@@ -194,87 +229,96 @@ func (rq *RepoQueue) startWorker() {
 		Msg("worker started, waiting for requests")
 
 	for {
+		// Check done first: when both channels are ready, select picks at
+		// random, and a worker must not start a new check after Shutdown.
+		select {
+		case <-rq.done:
+			rq.stop()
+			return
+		default:
+		}
+
 		select {
 		case request := <-rq.queue:
+			select {
+			case <-rq.done:
+				rq.notifyDropped(context.Background(), []*CheckRequest{request})
+				rq.stop()
+				return
+			default:
+			}
 			rq.processRequest(request)
 		case <-rq.done:
-			// Drain remaining items and notify affected PRs
-			remaining := len(rq.queue)
-			if remaining > 0 {
-				log.Warn().
-					Str("repo", rq.repoURL).
-					Int("dropped_count", remaining).
-					Msg("shutdown initiated, draining queue and notifying PRs")
-
-				rq.notifyDroppedRequests()
-			}
-
-			log.Info().
-				Str("repo", rq.repoURL).
-				Int("processed", rq.processed).
-				Msg("worker shutting down")
+			rq.stop()
 			return
 		}
 	}
 }
 
-// notifyDroppedRequests notifies PRs about dropped items during shutdown
-func (rq *RepoQueue) notifyDroppedRequests() {
-	// Deduplicate by PR to avoid rate limiting (multiple items for same PR = 1 comment)
-	prMap := make(map[int]*CheckRequest) // key: CheckID
+func (rq *RepoQueue) stop() {
+	log.Info().
+		Str("repo", rq.repoURL).
+		Int("processed", rq.processed).
+		Msg("worker shutting down")
+}
 
-	// Drain queue and deduplicate
-	drained := 0
+// drain removes and returns every request still waiting in the queue.
+func (rq *RepoQueue) drain() []*CheckRequest {
+	var requests []*CheckRequest
 	for {
 		select {
 		case request := <-rq.queue:
-			prMap[request.PullRequest.CheckID] = request
-			drained++
+			requests = append(requests, request)
 		default:
-			// Queue empty
-			goto notify
+			return requests
 		}
 	}
+}
 
-notify:
-	if len(prMap) == 0 {
+// notifyDropped comments once on each PR whose queued requests were dropped
+// by the shutdown, so the author knows to re-trigger the check.
+func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest) {
+	if len(requests) == 0 {
 		return
 	}
 
-	log.Info().
-		Str("repo", rq.repoURL).
-		Int("drained", drained).
-		Int("unique_prs", len(prMap)).
-		Msg("notifying PRs about dropped items")
+	// Deduplicate by PR to avoid rate limiting (multiple items for same PR = 1 comment)
+	prMap := make(map[int]*CheckRequest, len(requests)) // key: CheckID
+	for _, request := range requests {
+		prMap[request.PullRequest.CheckID] = request
+	}
 
-	// Notify each unique PR (with timeout to avoid blocking shutdown)
-	notifyCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	log.Warn().
+		Str("repo", rq.repoURL).
+		Int("dropped_count", len(requests)).
+		Int("unique_prs", len(prMap)).
+		Msg("shutdown initiated, notifying PRs about dropped requests")
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), droppedNotifyTimeout)
 	defer cancel()
 
 	for _, request := range prMap {
-		select {
-		case <-notifyCtx.Done():
+		if ctx.Err() != nil {
 			log.Warn().Msg("timeout reached while notifying PRs, stopping")
 			return
-		default:
-			message := fmt.Sprintf("⚠️ Kubechecks is shutting down. This check request was dropped.\n\n"+
-				"Please re-trigger by commenting `%s`.",
-				request.Container.Config.ReplanCommentMessage)
+		}
+		message := fmt.Sprintf("⚠️ Kubechecks is shutting down. This check request was dropped.\n\n"+
+			"Please re-trigger by commenting `%s`.",
+			request.Container.Config.ReplanCommentMessage)
 
-			if _, err := request.Container.VcsClient.PostMessage(notifyCtx, request.PullRequest, message); err != nil {
-				log.Error().
-					Err(err).
-					Caller().
-					Str("repo", request.PullRequest.CloneURL).
-					Int("check_id", request.PullRequest.CheckID).
-					Msg("failed to post shutdown notification")
-			} else {
-				log.Debug().
-					Caller().
-					Str("repo", request.PullRequest.CloneURL).
-					Int("check_id", request.PullRequest.CheckID).
-					Msg("posted shutdown notification")
-			}
+		if _, err := request.Container.VcsClient.PostMessage(ctx, request.PullRequest, message); err != nil {
+			log.Error().
+				Err(err).
+				Caller().
+				Str("repo", request.PullRequest.CloneURL).
+				Int("check_id", request.PullRequest.CheckID).
+				Msg("failed to post shutdown notification")
+		} else {
+			log.Debug().
+				Caller().
+				Str("repo", request.PullRequest.CloneURL).
+				Int("check_id", request.PullRequest.CheckID).
+				Msg("posted shutdown notification")
 		}
 	}
 }
@@ -372,28 +416,33 @@ func (rq *RepoQueue) end(pr vcs.PullRequest) {
 	}
 }
 
-// Shutdown gracefully shuts down all queues and workers
+// Shutdown stops accepting requests, tells the PRs whose requests were still
+// queued to re-trigger them, and waits for the running checks to finish. If
+// ctx ends first, it cancels the running checks with ErrShuttingDown and gives
+// them cancelGrace to report their final status.
 func (qm *QueueManager) Shutdown(ctx context.Context) error {
 	log.Info().Msg("shutting down queue manager")
 
 	qm.mu.Lock()
+	qm.closing = true
 	queues := make([]*RepoQueue, 0, len(qm.queues))
 	for _, queue := range qm.queues {
 		queues = append(queues, queue)
 	}
 	qm.mu.Unlock()
 
-	// Signal all workers to stop
+	var wg sync.WaitGroup
 	for _, queue := range queues {
+		// Signal the worker to stop after its current check, and notify the
+		// requests that will not run now rather than after that check.
 		close(queue.done)
+		wg.Go(func() { queue.notifyDropped(ctx, queue.drain()) })
+		wg.Go(queue.wg.Wait)
 	}
 
-	// Wait for all workers to finish with timeout
 	done := make(chan struct{})
 	go func() {
-		for _, queue := range queues {
-			queue.wg.Wait()
-		}
+		wg.Wait()
 		close(done)
 	}()
 
@@ -403,10 +452,11 @@ func (qm *QueueManager) Shutdown(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		log.Warn().Msg("queue shutdown timed out, cancelling in-flight checks")
-		qm.cancelAll()
+		qm.cancelAll(ErrShuttingDown)
 		select {
 		case <-done:
 		case <-time.After(qm.cancelGrace):
+			log.Warn().Dur("grace", qm.cancelGrace).Msg("cancelled checks did not finish in time")
 		}
 		return ctx.Err()
 	}

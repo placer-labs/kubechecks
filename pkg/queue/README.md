@@ -178,35 +178,12 @@ Config{
 
 When shutdown is initiated:
 
-1. **Stop accepting new requests**: QueueManager closes all queue channels
-2. **Drain in-flight work**: Workers complete current request
-3. **Notify about dropped items**: Any remaining queued items trigger PR comments
-4. **Wait for workers**: Use sync.WaitGroup to wait for all workers to finish
+1. **Stop accepting new requests**: `Enqueue` returns `ErrShuttingDown` (the webhook handler answers 503 and comments on the PR), and each worker's `done` channel is closed.
+2. **Notify about dropped items right away**: requests still waiting in a queue are drained and their PRs get a comment, without waiting for the running check to finish. Workers check `done` before taking a request, so they never start a queued one.
+3. **Let running checks finish**: `Shutdown` waits for the workers until its context ends.
+4. **Cancel what's left**: at the deadline, running checks are cancelled with cause `pkg.ErrShuttingDown` and get `CancelGrace` (default 8s) to replace their comment with a re-trigger note and set an error status.
 
-```go
-func (qm *QueueManager) Shutdown(ctx context.Context) error {
-    // Close all queues
-    for _, queue := range qm.queues {
-        close(queue.done)
-    }
-
-    // Wait for all workers (with timeout)
-    done := make(chan struct{})
-    go func() {
-        for _, queue := range qm.queues {
-            queue.wg.Wait()
-        }
-        close(done)
-    }()
-
-    select {
-    case <-done:
-        return nil  // Clean shutdown
-    case <-ctx.Done():
-        return ctx.Err()  // Timeout
-    }
-}
-```
+The controller calls `Shutdown` after `--shutdown-delay`, during which `/ready` already fails, and gives it `--shutdown-timeout` minus the delay and `CancelGrace`.
 
 ### Dropped Request Handling
 

@@ -28,12 +28,18 @@ type BaseTelemetry struct {
 	metric        *metric.MeterProvider
 }
 
+// shutdownTimeout bounds flushing telemetry on exit, so a slow collector
+// can't hold the process past the pod's grace period.
+const shutdownTimeout = 2 * time.Second
+
 func (bt *BaseTelemetry) Shutdown() {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(bt.c), shutdownTimeout)
+	defer cancel()
 	if bt.traceProvider != nil {
-		_ = bt.traceProvider.Shutdown(bt.c)
+		_ = bt.traceProvider.Shutdown(ctx)
 	}
 	if bt.metric != nil {
-		_ = bt.metric.Shutdown(bt.c)
+		_ = bt.metric.Shutdown(ctx)
 	}
 }
 
