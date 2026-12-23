@@ -2,15 +2,20 @@ package queue
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/checks"
+	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/container"
+	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -53,7 +58,7 @@ func TestNewCommitCancelsRunningCheck(t *testing.T) {
 	started := make(chan vcs.PullRequest, 3)
 	causes := make(chan error, 3)
 	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
-	t.Cleanup(func() { qm.cancelAll() })
+	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
 	assert.Equal(t, "one", (<-started).SHA)
@@ -74,7 +79,7 @@ func TestSameCommitDoesNotCancelRunningCheck(t *testing.T) {
 	started := make(chan vcs.PullRequest, 2)
 	causes := make(chan error, 2)
 	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
-	t.Cleanup(func() { qm.cancelAll() })
+	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
 	<-started
@@ -98,5 +103,109 @@ func TestShutdownCancelsInFlightChecks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	assert.ErrorIs(t, qm.Shutdown(ctx), context.DeadlineExceeded)
-	assert.ErrorIs(t, <-causes, context.Canceled)
+	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
+}
+
+func TestEnqueueAfterShutdownIsRejected(t *testing.T) {
+	qm := NewQueueManager(Config{}, blockingCheck(make(chan vcs.PullRequest, 1), make(chan error, 1)))
+	require.NoError(t, qm.Shutdown(context.Background()))
+
+	assert.ErrorIs(t, qm.Enqueue(context.Background(), prAt("one")), ErrShuttingDown)
+	qm.mu.RLock()
+	defer qm.mu.RUnlock()
+	assert.Empty(t, qm.queues, "no queue or worker may be created after shutdown")
+}
+
+func TestEnqueueToExistingQueueAfterShutdownIsRejected(t *testing.T) {
+	started := make(chan vcs.PullRequest, 1)
+	qm := NewQueueManager(Config{CancelGrace: time.Second}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		started <- pr
+		return nil
+	})
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	<-started
+	require.NoError(t, qm.Shutdown(context.Background()))
+
+	assert.ErrorIs(t, qm.Enqueue(context.Background(), prAt("two")), ErrShuttingDown)
+}
+
+// Requests still queued behind a running check are dropped, and their PRs told
+// so, as soon as shutdown starts rather than after the running check ends.
+// The worker must not start them.
+func TestShutdownNotifiesQueuedRequestsRightAway(t *testing.T) {
+	started := make(chan vcs.PullRequest, 2)
+	causes := make(chan error, 2)
+	qm := NewQueueManager(Config{CancelGrace: time.Second}, blockingCheck(started, causes))
+
+	client := vcsmocks.NewMockClient(t)
+	notified := make(chan int, 2)
+	client.On("PostMessage", mock.Anything, mock.Anything, mock.MatchedBy(func(m string) bool {
+		return strings.Contains(m, "shutting down") && strings.Contains(m, "kubechecks again")
+	})).Run(func(args mock.Arguments) {
+		notified <- args.Get(1).(vcs.PullRequest).CheckID
+	}).Return(&msg.Message{}, nil).Once()
+
+	withClient := func(p EnqueueParams) EnqueueParams {
+		p.Container = container.Container{VcsClient: client, Config: config.ServerConfig{ReplanCommentMessage: "kubechecks again"}}
+		return p
+	}
+	running := withClient(prAt("one"))
+	queued := withClient(prAt("two"))
+	queued.PullRequest.CheckID = 8
+
+	require.NoError(t, qm.Enqueue(context.Background(), running))
+	<-started
+	require.NoError(t, qm.Enqueue(context.Background(), queued))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- qm.Shutdown(ctx) }()
+
+	select {
+	case id := <-notified:
+		assert.Equal(t, 8, id)
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued request was not notified while the running check was still going")
+	}
+
+	cancel()
+	assert.ErrorIs(t, <-shutdownDone, context.Canceled)
+	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
+	select {
+	case pr := <-started:
+		t.Fatalf("worker started check %d after shutdown", pr.CheckID)
+	default:
+	}
+}
+
+// A push during shutdown is turned away, so it must not cancel the running
+// check for the previous commit either, or neither commit gets checked.
+func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
+	started := make(chan vcs.PullRequest, 1)
+	causes := make(chan error, 1)
+	qm := NewQueueManager(Config{CancelGrace: time.Second}, blockingCheck(started, causes))
+
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- qm.Shutdown(ctx) }()
+	require.Eventually(t, func() bool {
+		qm.mu.RLock()
+		defer qm.mu.RUnlock()
+		return qm.closing
+	}, time.Second, 5*time.Millisecond)
+
+	assert.ErrorIs(t, qm.Enqueue(context.Background(), prAt("two")), ErrShuttingDown)
+	select {
+	case cause := <-causes:
+		t.Fatalf("running check was cancelled: %v", cause)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	cancel()
+	<-shutdownDone
+	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 }

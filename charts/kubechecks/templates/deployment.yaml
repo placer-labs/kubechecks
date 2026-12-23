@@ -77,6 +77,15 @@ spec:
           {{- end }}
           env:
             {{- include "kubechecks.shutdownTimeoutEnv" . | trim | nindent 12 }}
+            - name: KUBECHECKS_ADMIN_ADDR
+              value: {{ with .Values.deployment.adminPort }}{{ printf ":%d" (int .) | quote }}{{ else }}"off"{{ end }}
+            {{- if .Values.deployment.pprof.enabled }}
+            {{- if not .Values.deployment.adminPort }}
+            {{- fail "deployment.pprof.enabled needs deployment.adminPort, so profiles are never served on the webhook port" }}
+            {{- end }}
+            - name: KUBECHECKS_ENABLE_PPROF
+              value: "true"
+            {{- end }}
             {{- if .Values.deployment.tmpVolume.enabled }}
             - name: XDG_CACHE_HOME
               value: /tmp/.cache
@@ -92,6 +101,11 @@ spec:
             - name: {{ .Values.service.name }}
               containerPort: 8080
               protocol: TCP
+            {{- with .Values.deployment.adminPort }}
+            - name: admin
+              containerPort: {{ . }}
+              protocol: TCP
+            {{- end }}
           {{- with .Values.deployment.securityContext}}
           securityContext:
             {{- toYaml . | nindent 12 }}
@@ -101,19 +115,19 @@ spec:
           startupProbe:
             httpGet:
               path: /live
-              port: {{ .Values.service.name }}
+              port: {{ ternary "admin" .Values.service.name (not (empty .Values.deployment.adminPort)) }}
               scheme: HTTP
             {{- toYaml .Values.deployment.startupProbe | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /live
-              port: {{ .Values.service.name }}
+              port: {{ ternary "admin" .Values.service.name (not (empty .Values.deployment.adminPort)) }}
               scheme: HTTP
             {{- toYaml .Values.deployment.livenessProbe | nindent 12 }}
           readinessProbe:
             httpGet:
               path: /ready
-              port: {{ .Values.service.name }}
+              port: {{ ternary "admin" .Values.service.name (not (empty .Values.deployment.adminPort)) }}
               scheme: HTTP
             {{- toYaml .Values.deployment.readinessProbe | nindent 12 }}
           {{- if or .Values.deployment.volumeMounts .Values.deployment.tmpVolume.enabled }}

@@ -3,6 +3,7 @@ package appdir
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -274,8 +275,36 @@ func mergeMaps[T any](first map[string]T, second map[string]T, combine func(T, T
 	return result
 }
 
+// mergeLists returns a new slice, so the result never shares a backing array
+// with a or b.
 func mergeLists[T any](a []T, b []T) []T {
-	return append(a, b...)
+	result := make([]T, 0, len(a)+len(b))
+	result = append(result, a...)
+	return append(result, b...)
+}
+
+func cloneLists(m map[string][]string) map[string][]string {
+	result := make(map[string][]string, len(m))
+	for key, value := range m {
+		result[key] = slices.Clone(value)
+	}
+	return result
+}
+
+// clone returns a deep copy, including the Applications, so callers can read
+// and modify it without affecting d. The Applications' status is left out:
+// checks don't read it, and it is most of each object.
+func (d *AppDirectory) clone() *AppDirectory {
+	apps := make(map[string]v1alpha1.Application, len(d.appsMap))
+	for name, app := range d.appsMap {
+		app.Status = v1alpha1.ApplicationStatus{}
+		apps[name] = *app.DeepCopy()
+	}
+	return &AppDirectory{
+		appDirs:  cloneLists(d.appDirs),
+		appFiles: cloneLists(d.appFiles),
+		appsMap:  apps,
+	}
 }
 
 func takeFirst[T any](a, _ T) T {

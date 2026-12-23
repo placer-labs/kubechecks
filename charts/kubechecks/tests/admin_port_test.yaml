@@ -1,0 +1,84 @@
+suite: admin port and pprof
+
+templates:
+  - templates/deployment.yaml
+  - templates/service.yaml
+
+values: [basics.min-values.yaml]
+
+tests:
+  - it: probes the admin port, which only the container exposes
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: admin, containerPort: 8081, protocol: TCP}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: KUBECHECKS_ADMIN_ADDR, value: ":8081"}
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.port
+          value: admin
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: admin
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: admin
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: KUBECHECKS_ENABLE_PPROF, value: "true"}
+
+  - it: keeps the admin port out of the Service
+    template: templates/service.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+      - equal:
+          path: spec.ports[0].targetPort
+          value: http
+
+  - it: turns the listener off and probes the webhook port when adminPort is null
+    template: templates/deployment.yaml
+    set:
+      deployment.adminPort: null
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].ports
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: http
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: http
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: KUBECHECKS_ADMIN_ADDR, value: "off"}
+
+  - it: enables pprof on the admin port
+    template: templates/deployment.yaml
+    set:
+      deployment.pprof.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: KUBECHECKS_ENABLE_PPROF, value: "true"}
+
+  - it: refuses pprof without the admin port
+    template: templates/deployment.yaml
+    set:
+      deployment.pprof.enabled: true
+      deployment.adminPort: null
+    asserts:
+      - failedTemplate:
+          errorMessage: deployment.pprof.enabled needs deployment.adminPort, so profiles are never served on the webhook port
+
+  - it: rejects the webhook port as the admin port
+    template: templates/deployment.yaml
+    set:
+      deployment.adminPort: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: adminPort

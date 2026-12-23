@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -17,7 +16,7 @@ import (
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/container"
-	"github.com/zapier/kubechecks/pkg/events"
+	"github.com/zapier/kubechecks/pkg/queue"
 	"github.com/zapier/kubechecks/pkg/server"
 	"github.com/zapier/kubechecks/telemetry"
 )
@@ -127,17 +126,11 @@ var ControllerCmd = &cobra.Command{
 		waitForShutdown()
 
 		// Begin graceful shutdown, bounded so it finishes inside the pod's grace period
-		log.Info().Dur("timeout", cfg.ShutdownTimeout).Msg("shutting down gracefully")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-		defer cancel()
-
-		// Wait for in-flight requests to complete (with timeout)
-		waitForPendingRequest(shutdownCtx)
-
-		// Shutdown HTTP server and queue workers
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			log.Error().Err(err).Msg("server shutdown failed")
-		}
+		log.Info().
+			Dur("timeout", cfg.ShutdownTimeout).
+			Dur("delay", cfg.ShutdownDelay).
+			Msg("shutting down gracefully")
+		shutdownServer(srv, cfg.ShutdownTimeout, cfg.ShutdownDelay)
 
 		// Shutdown kubechecks controller resources such as repo worker
 		ctr.Shutdown()
@@ -153,46 +146,52 @@ func initTelemetry(ctx context.Context, cfg config.ServerConfig) (*telemetry.Ope
 	)
 }
 
-// waitForPendingRequest waits for all in-flight requests to complete or until the context is done.
-func waitForPendingRequest(ctx context.Context) {
-	inFlight := events.GetInFlight()
-	if inFlight == 0 {
-		log.Info().Msg("no in-flight requests to wait for")
-		return
+// shutdownServer spends the timeout in three steps:
+//  1. delay: /ready fails while webhooks are still accepted, so the endpoint
+//     removal reaches the Service and ingress before anything is refused;
+//  2. drain: new webhooks get 503 and queued requests are dropped with a PR
+//     comment, while running checks get the rest of the time to finish;
+//  3. grace: checks still running are cancelled and report their status,
+//     then the HTTP listener closes.
+func shutdownServer(srv *server.Server, timeout, delay time.Duration) {
+	reserved := queue.DefaultCancelGrace + server.HTTPShutdownTimeout
+	if timeout <= reserved {
+		log.Warn().
+			Dur("timeout", timeout).
+			Dur("needed", reserved).
+			Msg("shutdown timeout is too short: running checks are cancelled at once, and exit may take longer than the timeout")
+	}
+	deadline := time.Now().Add(timeout)
+	drainDeadline := deadline.Add(-reserved)
+
+	if maxDelay := time.Until(drainDeadline) / 2; delay > maxDelay {
+		log.Warn().
+			Dur("delay", delay).
+			Dur("timeout", timeout).
+			Msg("shutdown delay leaves no time to drain, shortening it")
+		delay = max(maxDelay, 0)
 	}
 
-	log.Info().Int("count", inFlight).Msg("waiting for in-flight requests to complete")
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
+	srv.BeginShutdown()
+	if delay > 0 {
+		log.Info().Dur("delay", delay).Msg("not ready, waiting for endpoints to update")
+		time.Sleep(delay)
+	}
 
-	for {
-		select {
-		case <-ctx.Done():
-			remaining := events.GetInFlight()
-			if remaining > 0 {
-				log.Warn().Int("count", remaining).Msg("shutdown timeout reached with in-flight requests remaining")
-			}
-			return
-		case <-ticker.C:
-			inFlight := events.GetInFlight()
-			if inFlight == 0 {
-				log.Info().Msg("all in-flight requests completed")
-				return
-			}
-			log.Info().Int("count", inFlight).Msg("still waiting for in-flight requests")
-		}
+	ctx, cancel := context.WithDeadline(context.Background(), drainDeadline)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Error().Err(err).Msg("server shutdown failed")
 	}
 }
 
-// waitForShutdown blocks until a termination signal is received.
+// waitForShutdown blocks until a termination signal is received. After it
+// returns, a second SIGTERM or SIGINT stops the process immediately.
 func waitForShutdown() {
-	// graceful termination handler.
-	// when we receive a SIGTERM/SIGINT, initiate graceful shutdown
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
-
-	sig := <-sigs
-	log.Info().Str("signal", sig.String()).Msg("received shutdown signal")
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	<-ctx.Done()
+	stop()
+	log.Info().Msg("received shutdown signal, a second one exits immediately")
 }
 
 func panicIfError(err error) {

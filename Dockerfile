@@ -121,7 +121,8 @@ RUN /app/kubechecks help
 
 USER kubechecks
 
-CMD ["/app/kubechecks", "controller"]
+ENTRYPOINT ["/app/kubechecks"]
+CMD ["controller"]
 
 # ============================================================================
 # Stage: debug

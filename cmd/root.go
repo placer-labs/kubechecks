@@ -150,6 +150,13 @@ func init() {
 	durationFlag(flags, "shutdown-timeout", "How long to wait for in-flight checks and the HTTP server on SIGTERM. Keep it below the pod's terminationGracePeriodSeconds.",
 		newDurationOpts().
 			withDefault(30*time.Second))
+	durationFlag(flags, "shutdown-delay", "How long to keep accepting webhooks after SIGTERM while /ready fails, so the Service and ingress stop routing to the pod first. Counts against shutdown-timeout.",
+		newDurationOpts().
+			withDefault(5*time.Second))
+	stringFlag(flags, "admin-addr", "Address for the admin listener serving /live, /ready, /metrics and, with enable-pprof, /debug/pprof/. Keep it out of the Service and Ingress. \"off\" disables it.",
+		newStringOpts().
+			withDefault(":8081"))
+	boolFlag(flags, "enable-pprof", "Serve Go pprof profiles on the admin listener at /debug/pprof/.")
 	stringFlag(flags, "identifier", "Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances.",
 		newStringOpts().
 			withDefault(""))

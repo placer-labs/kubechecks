@@ -74,3 +74,7 @@ func ParseCommitState(s string) (CommitState, error) {
 
 // ErrCheckSuperseded is the cancellation cause for a check replaced by a newer commit on the same PR.
 var ErrCheckSuperseded = errors.New("check superseded by a newer commit")
+
+// ErrShuttingDown is the cancellation cause for checks still running when
+// kubechecks' shutdown deadline is reached.
+var ErrShuttingDown = errors.New("kubechecks is shutting down")

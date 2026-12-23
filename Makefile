@@ -170,10 +170,7 @@ push-multiarch: setup-buildx ## Build and push multi-architecture images to regi
 
 test: ## Run Go tests
 	@echo "==> Running Go tests..."
-	# Note: -race flag temporarily removed due to existing concurrency bug in appset_directory.go
-	# See: data race between Count() and RemoveAppSet() in TestApplicationSetWatcher_OnApplicationDEleted
-	# TODO: Add proper mutex synchronization and re-enable -race detection
-	go test -v -timeout 60s ./...
+	go test -v -race -timeout 5m ./...
 
 # ============================================================================
 # End-to-end tests (kind)
@@ -200,8 +197,7 @@ e2e-down: ## Delete the e2e kind cluster
 
 test-coverage: ## Run Go tests with coverage
 	@echo "==> Running Go tests with coverage..."
-	# Note: -race flag removed (see comment in test target above)
-	go test -v -coverprofile=coverage.out -covermode=atomic ./...
+	go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
 	@echo ""
 	@echo "==> Coverage summary:"
 	@go tool cover -func=coverage.out | tail -1

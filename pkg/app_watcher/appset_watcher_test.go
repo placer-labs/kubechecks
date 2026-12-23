@@ -73,7 +73,7 @@ func TestApplicationSetWatcher_OnApplicationAdded(t *testing.T) {
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, 2, len(appWatcher.vcsToArgoMap.GetAppSetMap()))
+	assert.Equal(t, 2, appWatcher.vcsToArgoMap.AppSetRepoCount())
 
 	_, err := appWatcher.applicationClientset.ArgoprojV1alpha1().ApplicationSets("default").Create(ctx, &v1alpha1.ApplicationSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-app-3", Namespace: "default"},
@@ -93,7 +93,7 @@ func TestApplicationSetWatcher_OnApplicationAdded(t *testing.T) {
 	}
 
 	time.Sleep(time.Second * 1)
-	assert.Equal(t, 3, len(appWatcher.vcsToArgoMap.GetAppSetMap()))
+	assert.Equal(t, 3, appWatcher.vcsToArgoMap.AppSetRepoCount())
 }
 
 func TestApplicationSetWatcher_OnApplicationUpdated(t *testing.T) {
@@ -106,7 +106,7 @@ func TestApplicationSetWatcher_OnApplicationUpdated(t *testing.T) {
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, len(ctrl.vcsToArgoMap.GetAppSetMap()), 2)
+	assert.Equal(t, ctrl.vcsToArgoMap.AppSetRepoCount(), 2)
 
 	oldAppDirectory := ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo.git")
 	newAppDirectory := ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo-3.git")
@@ -146,7 +146,7 @@ func TestApplicationSetWatcher_OnApplicationDEleted(t *testing.T) {
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, 2, len(ctrl.vcsToArgoMap.GetAppSetMap()))
+	assert.Equal(t, 2, ctrl.vcsToArgoMap.AppSetRepoCount())
 
 	appDirectory := ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo.git")
 	assert.Equal(t, 1, appDirectory.Count())

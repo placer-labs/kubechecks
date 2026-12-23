@@ -51,6 +51,24 @@ func NewAppSetDirectory() *AppSetDirectory {
 	}
 }
 
+// clone returns a deep copy, including the ApplicationSets, so callers can
+// read and modify it without affecting d. The status is left out, as in
+// AppDirectory.clone.
+func (d *AppSetDirectory) clone() *AppSetDirectory {
+	appSets := make(map[string]v1alpha1.ApplicationSet, len(d.appSetsMap))
+	for name, appSet := range d.appSetsMap {
+		appSet.Status = v1alpha1.ApplicationSetStatus{}
+		appSets[name] = *appSet.DeepCopy()
+	}
+	return &AppSetDirectory{
+		appSetDirs:         cloneLists(d.appSetDirs),
+		appSetFiles:        cloneLists(d.appSetFiles),
+		appSetsMap:         appSets,
+		appSetDirPatterns:  cloneLists(d.appSetDirPatterns),
+		appSetFilePatterns: cloneLists(d.appSetFilePatterns),
+	}
+}
+
 func (d *AppSetDirectory) Count() int {
 	return len(d.appSetsMap)
 }

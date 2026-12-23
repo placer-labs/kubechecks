@@ -6,7 +6,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -66,7 +65,7 @@ func (w *worker) run(ctx context.Context) {
 // such as ArgoCD schema validation, diff generation, conftest policy validation, and pre-upgrade checks using kubepug.
 // It takes a context (ctx), application name (app), directory (dir) as input and returns an error if any check fails.
 // The processing is performed concurrently using Go routines and error groups. Any check results are sent through
-// the returnChan. The function also manages the inFlight atomic counter to track active processing routines.
+// the returnChan.
 func (w *worker) processApp(ctx context.Context, app v1alpha1.Application) {
 	var (
 		err error
@@ -82,9 +81,6 @@ func (w *worker) processApp(ctx context.Context, app v1alpha1.Application) {
 		attribute.String("app", appName),
 	))
 	defer span.End()
-
-	atomic.AddInt32(&inFlight, 1)
-	defer atomic.AddInt32(&inFlight, -1)
 
 	rootLogger.Info().Msg("Processing app")
 
