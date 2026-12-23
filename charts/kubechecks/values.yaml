@@ -145,10 +145,15 @@ deployment:
   # Port of the admin listener (/live, /ready, /metrics and, with
   # pprof.enabled, /debug/pprof/). The probes use it. It is a container port
   # only: neither the Service nor the Ingress exposes it, so reach it with
-  # kubectl port-forward. Set to null to probe the webhook port instead.
+  # kubectl port-forward. Set to null to turn the listener off and probe the
+  # webhook port instead, which images older than chart 5.0.0 need: they
+  # have no admin listener, so probes on this port would fail. Must not be
+  # 8080, the webhook port.
   adminPort: 8081
 
-  # Go pprof profiles on the admin port, e.g.
+  # Go pprof profiles on the admin port. Any pod that can reach the pod IP can
+  # fetch them (including the command line), so enable it only while
+  # debugging, or restrict the port with a NetworkPolicy. For example:
   #   kubectl port-forward deploy/kubechecks 8081 &
   #   go tool pprof http://localhost:8081/debug/pprof/heap
   pprof:

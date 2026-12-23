@@ -77,10 +77,8 @@ spec:
           {{- end }}
           env:
             {{- include "kubechecks.shutdownTimeoutEnv" . | trim | nindent 12 }}
-            {{- with .Values.deployment.adminPort }}
             - name: KUBECHECKS_ADMIN_ADDR
-              value: {{ printf ":%d" (int .) | quote }}
-            {{- end }}
+              value: {{ with .Values.deployment.adminPort }}{{ printf ":%d" (int .) | quote }}{{ else }}"off"{{ end }}
             {{- if .Values.deployment.pprof.enabled }}
             {{- if not .Values.deployment.adminPort }}
             {{- fail "deployment.pprof.enabled needs deployment.adminPort, so profiles are never served on the webhook port" }}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"net/url"
@@ -53,6 +54,10 @@ type Server struct {
 	echo  *echo.Echo
 	admin *http.Server
 }
+
+// AdminAddrOff as --admin-addr disables the admin listener. An empty value
+// does too, but an empty environment variable counts as unset.
+const AdminAddrOff = "off"
 
 // HTTPShutdownTimeout bounds closing the listener once the queue has drained.
 const HTTPShutdownTimeout = 3 * time.Second
@@ -171,6 +176,26 @@ func (s *Server) adminHandler() http.Handler {
 	return mux
 }
 
+// listenAdmin binds the admin port, unless it is disabled. It binds here
+// rather than in the serving goroutine, so a port that's taken fails startup
+// like the webhook port does, instead of leaving a running process whose
+// probes always fail.
+func (s *Server) listenAdmin() (*http.Server, net.Listener, error) {
+	addr := s.ctr.Config.AdminAddr
+	if addr == "" || addr == AdminAddrOff {
+		return nil, nil, nil
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to start admin server: %w", err)
+	}
+	return &http.Server{
+		Addr:              addr,
+		Handler:           s.adminHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}, l, nil
+}
+
 // Start serves the admin endpoints on --admin-addr and webhooks on :8080, and
 // blocks until the webhook listener stops. The listeners come up before
 // webhook registration, which makes one VCS API call per repo and can be
@@ -200,13 +225,9 @@ func (s *Server) Start(ctx context.Context) error {
 		fmt.Printf("%s\t%s\n", r.Method, r.Path)
 	}
 
-	var admin *http.Server
-	if addr := s.ctr.Config.AdminAddr; addr != "" {
-		admin = &http.Server{
-			Addr:              addr,
-			Handler:           s.adminHandler(),
-			ReadHeaderTimeout: 10 * time.Second,
-		}
+	admin, adminListener, err := s.listenAdmin()
+	if err != nil {
+		return err
 	}
 
 	s.mu.Lock()
@@ -216,7 +237,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if admin != nil {
 		log.Info().Str("addr", admin.Addr).Bool("pprof", s.ctr.Config.EnablePprof).Msg("starting admin server")
 		go func() {
-			if err := admin.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := admin.Serve(adminListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Error().Err(err).Msg("admin server failed")
 			}
 		}()

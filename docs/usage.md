@@ -105,7 +105,7 @@ The full list of supported environment variables is described below:
 |Env Var|Description|Default Value|
 |-----------|-------------|------|
 |`KUBECHECKS_ADDITIONAL_APPS_NAMESPACES`|Additional namespaces other than the ArgoCDNamespace to monitor for applications.|`[]`|
-|`KUBECHECKS_ADMIN_ADDR`|Address for the admin listener serving /live, /ready, /metrics and, with enable-pprof, /debug/pprof/. Keep it out of the Service and Ingress. Empty disables it.|`:8081`|
+|`KUBECHECKS_ADMIN_ADDR`|Address for the admin listener serving /live, /ready, /metrics and, with enable-pprof, /debug/pprof/. Keep it out of the Service and Ingress. "off" disables it.|`:8081`|
 |`KUBECHECKS_AI_REVIEW_EXTRA_INSTRUCTIONS`|Extra instructions appended to the AI review prompt. Use for org-wide policies (e.g. 'all deployments must have resource limits').||
 |`KUBECHECKS_AI_REVIEW_MAX_APPS`|Maximum number of apps to AI review per MR/PR. Apps beyond this cap are skipped.|`10`|
 |`KUBECHECKS_AI_REVIEW_MAX_TURNS`|Maximum tool use iterations for AI review.|`20`|
