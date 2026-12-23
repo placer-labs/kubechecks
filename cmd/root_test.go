@@ -9,36 +9,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --persist-log-level passes the log level down to the Argo CD libraries,
-// whether given as a flag or as KUBECHECKS_PERSIST_LOG_LEVEL.
-func TestPersistLogLevel(t *testing.T) {
+// runVersion runs `kubechecks <args> version` and returns the logrus level
+// logging was set up with.
+func runVersion(t *testing.T, args ...string) logrus.Level {
+	t.Helper()
 	flags := RootCmd.PersistentFlags()
-	prevLevel, prevLogrus, prevGlobal := flags.Lookup("log-level").Value.String(), logrus.StandardLogger().Level, zerolog.GlobalLevel()
+	prevLogrus, prevGlobal := logrus.StandardLogger().Level, zerolog.GlobalLevel()
 	t.Cleanup(func() {
-		_ = flags.Set("log-level", prevLevel)
-		_ = flags.Set("persist-log-level", "false")
-		flags.Lookup("persist-log-level").Changed = false
+		for _, name := range []string{"log-level", "persist-log-level"} {
+			f := flags.Lookup(name)
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		}
 		logrus.StandardLogger().Level = prevLogrus
 		zerolog.SetGlobalLevel(prevGlobal)
 	})
-	require.NoError(t, flags.Set("log-level", "debug"))
 
-	setupLogOutput()
-	assert.Equal(t, logrus.ErrorLevel, logrus.StandardLogger().Level, "not persisted by default")
+	RootCmd.SetArgs(append(args, "version"))
+	require.NoError(t, RootCmd.Execute())
+	return logrus.StandardLogger().Level
+}
 
-	t.Run("flag", func(t *testing.T) {
-		require.NoError(t, flags.Set("persist-log-level", "true"))
-		t.Cleanup(func() {
-			_ = flags.Set("persist-log-level", "false")
-			flags.Lookup("persist-log-level").Changed = false
-		})
-		setupLogOutput()
-		assert.Equal(t, logrus.DebugLevel, logrus.StandardLogger().Level)
-	})
+// --log-level and --persist-log-level take effect from the command line and
+// from the environment.
+func TestPersistLogLevel(t *testing.T) {
+	assert.Equal(t, logrus.ErrorLevel, runVersion(t, "--log-level", "debug"), "not persisted by default")
+	assert.Equal(t, logrus.DebugLevel, runVersion(t, "--log-level", "debug", "--persist-log-level"))
 
-	t.Run("env", func(t *testing.T) {
-		t.Setenv("KUBECHECKS_PERSIST_LOG_LEVEL", "true")
-		setupLogOutput()
-		assert.Equal(t, logrus.DebugLevel, logrus.StandardLogger().Level)
-	})
+	t.Setenv("KUBECHECKS_PERSIST_LOG_LEVEL", "true")
+	assert.Equal(t, logrus.DebugLevel, runVersion(t, "--log-level", "debug"))
 }
