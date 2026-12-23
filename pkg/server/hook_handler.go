@@ -150,12 +150,9 @@ func ProcessCheckEvent(ctx context.Context, pr vcs.PullRequest, ctr container.Co
 	)
 	defer span.End()
 
-	// Use container's repo manager
-	repoMgr := ctr.RepoManager
-	defer repoMgr.Cleanup()
-
-	// If we've gotten here, we can now begin running checks (or trying to)
-	cEvent := events.NewCheckEvent(pr, ctr, repoMgr, processors, aiReviewChecker)
+	// If we've gotten here, we can now begin running checks (or trying to).
+	// The check releases the repos it clones when it ends.
+	cEvent := events.NewCheckEvent(pr, ctr, ctr.RepoManager, processors, aiReviewChecker)
 	if err := cEvent.Process(ctx); err != nil {
 		span.RecordError(err)
 		log.Error().Caller().Err(err).Msg("failed to process the request")

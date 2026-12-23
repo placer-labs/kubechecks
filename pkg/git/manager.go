@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,8 +25,13 @@ var tracer = otel.Tracer("pkg/git")
 
 // RepoManager is the interface that both implementations satisfy
 type RepoManager interface {
+	// Clone returns a checkout of the repo at branchName. Hand it back with
+	// Release once done, unless it is kept for the life of the process.
 	Clone(ctx context.Context, cloneUrl, branchName string) (*Repo, error)
-	Cleanup()
+	// Release hands back a repo returned by Clone.
+	Release(ctx context.Context, repo *Repo)
+	// Update refreshes a repo returned by Clone to the latest of its branch.
+	Update(ctx context.Context, repo *Repo) error
 	Shutdown()
 }
 
@@ -35,20 +41,31 @@ type PersistentRepoManager struct {
 	repos         map[string]*PersistentRepo
 	persistentDir string
 	cfg           config.ServerConfig
-	cleanupTicker *time.Ticker
 	done          chan struct{}
+	shutdownOnce  sync.Once
 
 	// Prevents thundering herd - ensures only one clone per repo happens
 	cloneGroup singleflight.Group
 }
 
 // PersistentRepo wraps a Repo with metadata for caching
-// Note: No lock needed as queue system ensures sequential processing per repo
 type PersistentRepo struct {
 	*Repo
-	lastUsed   time.Time
-	refCount   int32
 	baseBranch string
+
+	// mu serializes git operations on the shared working copy.
+	mu sync.Mutex
+	// lastUsed is when the repo was last handed out or released, in unix nanoseconds.
+	lastUsed atomic.Int64
+	// refCount is the number of Clone results not yet released. Cleanup
+	// leaves a repo alone while it is above zero.
+	refCount atomic.Int32
+}
+
+func (pr *PersistentRepo) touch() { pr.lastUsed.Store(time.Now().UnixNano()) }
+
+func (pr *PersistentRepo) idleFor(now time.Time) time.Duration {
+	return now.Sub(time.Unix(0, pr.lastUsed.Load()))
 }
 
 // EphemeralRepoManager is the legacy implementation (per-request repos)
@@ -105,23 +122,70 @@ func NewEphemeralRepoManager(cfg config.ServerConfig) *EphemeralRepoManager {
 
 // Clone implements RepoManager interface for PersistentRepoManager
 // Creates isolated temp branch for each PR check
-// Note: Sequential processing per repo is now handled by the queue system
 func (rm *PersistentRepoManager) Clone(ctx context.Context, cloneUrl, branchName string) (*Repo, error) {
 	ctx, span := tracer.Start(ctx, "PersistentRepoManager.Clone")
 	defer span.End()
 
-	// Get or create the persistent repo
-	pr, err := rm.GetOrCloneRepo(ctx, cloneUrl, branchName)
+	pr, err := rm.acquireRepo(ctx, cloneUrl, branchName)
 	if err != nil {
 		return nil, err
 	}
 
-	// Update base branch to latest
+	repoCopy, err := rm.checkoutForCheck(ctx, pr, branchName)
+	if err != nil {
+		pr.touch()
+		pr.refCount.Add(-1)
+		return nil, err
+	}
+
+	log.Info().
+		Str("url", cloneUrl).
+		Str("temp_branch", repoCopy.TempBranch).
+		Str("base_branch", branchName).
+		Msg("created isolated temp branch for PR check")
+
+	return repoCopy, nil
+}
+
+// acquireRepo returns the cached repo, cloning it first if needed, with a
+// reference taken so cleanup leaves it alone until it is released.
+func (rm *PersistentRepoManager) acquireRepo(ctx context.Context, cloneURL, baseBranch string) (*PersistentRepo, error) {
+	key := generateRepoKey(cloneURL)
+	// cleanup can remove the repo between cloning and taking the reference,
+	// in which case it is cloned again
+	for range 2 {
+		if _, err := rm.GetOrCloneRepo(ctx, cloneURL, baseBranch); err != nil {
+			return nil, err
+		}
+
+		// cleanupStaleRepos checks refCount under the write lock, so taking
+		// the reference under the read lock cannot race with it
+		rm.lock.RLock()
+		pr, ok := rm.repos[key]
+		if ok {
+			pr.refCount.Add(1)
+			pr.touch()
+		}
+		rm.lock.RUnlock()
+		if ok {
+			return pr, nil
+		}
+	}
+	return nil, errors.Errorf("repository %s was removed from the cache while cloning", cloneURL)
+}
+
+// checkoutForCheck brings the shared working copy to the latest of
+// branchName, creates a temp branch there for one check, and returns the
+// check's copy of the repo. The copy is made under pr.mu, since another
+// check may switch pr to its own branch right after.
+func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *PersistentRepo, branchName string) (*Repo, error) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+
 	if err := rm.UpdateBaseBranch(ctx, pr, branchName); err != nil {
 		return nil, errors.Wrap(err, "failed to update base branch")
 	}
 
-	// Create temporary branch for this PR check
 	prIdentifier := fmt.Sprintf("%d", time.Now().UnixNano())
 	commitSHA, err := pr.GetCurrentCommitSHA()
 	if err != nil {
@@ -133,24 +197,14 @@ func (rm *PersistentRepoManager) Clone(ctx context.Context, cloneUrl, branchName
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create temp branch")
 	}
-
-	// Create a copy of the Repo for this specific check
-	repoCopy := &Repo{
+	return &Repo{
 		BranchName:     pr.BranchName,
 		Config:         pr.Config,
 		CloneURL:       pr.CloneURL,
 		Directory:      pr.Directory,
 		TempBranch:     tempBranch,
 		BaseBranchName: branchName,
-	}
-
-	log.Info().
-		Str("url", cloneUrl).
-		Str("temp_branch", tempBranch).
-		Str("base_branch", branchName).
-		Msg("created isolated temp branch for PR check")
-
-	return repoCopy, nil
+	}, nil
 }
 
 // GetOrCloneRepo retrieves a cached repo or clones it if not present
@@ -219,10 +273,9 @@ func (rm *PersistentRepoManager) GetOrCloneRepo(ctx context.Context, cloneURL, b
 		// Create persistent repo wrapper
 		pr = &PersistentRepo{
 			Repo:       repo,
-			lastUsed:   time.Now(),
-			refCount:   0,
 			baseBranch: baseBranch,
 		}
+		pr.touch()
 
 		// Add to cache
 		rm.lock.Lock()
@@ -244,8 +297,8 @@ func (rm *PersistentRepoManager) GetOrCloneRepo(ctx context.Context, cloneURL, b
 	return result.(*PersistentRepo), nil
 }
 
-// UpdateBaseBranch updates a cached repository's base branch to latest
-// Note: No locking needed as queue system ensures sequential processing per repo
+// UpdateBaseBranch updates a cached repository's base branch to latest.
+// The caller holds pr.mu.
 func (rm *PersistentRepoManager) UpdateBaseBranch(ctx context.Context, pr *PersistentRepo, baseBranch string) error {
 	ctx, span := tracer.Start(ctx, "UpdateBaseBranch")
 	defer span.End()
@@ -257,16 +310,19 @@ func (rm *PersistentRepoManager) UpdateBaseBranch(ctx context.Context, pr *Persi
 		Str("path", pr.Directory).
 		Msg("updating base branch in cached repository")
 
-	// Checkout the base branch if different (and not empty)
+	// Switch to a different base branch (or HEAD). The branch may have no
+	// local ref, so rather than checking one out, detach HEAD and let the
+	// update below reset it to the fetched remote branch. Detaching first
+	// keeps that reset from moving a local branch.
 	if baseBranch != "" && pr.BranchName != baseBranch {
 		log.Debug().
 			Caller().
 			Str("from", pr.BranchName).
 			Str("to", baseBranch).
-			Msg("checking out different branch")
+			Msg("switching base branch")
 
-		if err := pr.Checkout(baseBranch); err != nil {
-			return errors.Wrapf(err, "failed to checkout branch %s", baseBranch)
+		if err := pr.detachHead(); err != nil {
+			return errors.Wrapf(err, "failed to switch to branch %s", baseBranch)
 		}
 		pr.BranchName = baseBranch
 	}
@@ -277,7 +333,6 @@ func (rm *PersistentRepoManager) UpdateBaseBranch(ctx context.Context, pr *Persi
 	}
 
 	pr.baseBranch = baseBranch
-	pr.lastUsed = time.Now()
 
 	log.Debug().
 		Caller().
@@ -288,72 +343,53 @@ func (rm *PersistentRepoManager) UpdateBaseBranch(ctx context.Context, pr *Persi
 	return nil
 }
 
-// ReleaseRepo decrements the reference count for a repository
-func (rm *PersistentRepoManager) ReleaseRepo(cloneURL string) {
-	repoKey := generateRepoKey(cloneURL)
-
+// lookup returns the cached repo a Clone result belongs to.
+func (rm *PersistentRepoManager) lookup(repo *Repo) *PersistentRepo {
 	rm.lock.RLock()
-	pr, exists := rm.repos[repoKey]
-	rm.lock.RUnlock()
+	defer rm.lock.RUnlock()
+	return rm.repos[generateRepoKey(repo.CloneURL)]
+}
 
-	if !exists {
+// Release removes the check's temp branch and drops its reference, so the
+// repo can expire once nothing uses it.
+func (rm *PersistentRepoManager) Release(ctx context.Context, repo *Repo) {
+	if repo == nil {
+		return
+	}
+	pr := rm.lookup(repo)
+	if pr == nil {
+		log.Warn().Str("url", repo.CloneURL).Msg("released a repository that is not in the cache")
 		return
 	}
 
-	// Decrement reference count
-	newCount := atomic.AddInt32(&pr.refCount, -1)
-	pr.lastUsed = time.Now()
-
-	log.Debug().
-		Caller().
-		Str("url", cloneURL).
-		Int32("ref_count", newCount).
-		Msg("released repository reference")
-}
-
-// CleanupTempBranchForRepo cleans up a temp branch after a check completes
-func (rm *PersistentRepoManager) CleanupTempBranchForRepo(ctx context.Context, repo *Repo) error {
-	if repo.TempBranch == "" {
-		// No temp branch to clean up
-		return nil
+	pr.mu.Lock()
+	if err := pr.RemoveTempBranch(ctx, repo.TempBranch); err != nil {
+		log.Warn().Err(err).Str("temp_branch", repo.TempBranch).Msg("failed to remove temp branch")
 	}
+	pr.mu.Unlock()
 
-	repoKey := generateRepoKey(repo.CloneURL)
-
-	rm.lock.RLock()
-	pr, exists := rm.repos[repoKey]
-	rm.lock.RUnlock()
-
-	if !exists {
-		log.Warn().
-			Str("url", repo.CloneURL).
-			Str("temp_branch", repo.TempBranch).
-			Msg("persistent repo not found for temp branch cleanup")
-		return nil
-	}
-
-	// Clean up the temp branch
-	// Note: No locking needed as queue system ensures sequential processing
-	if err := pr.CleanupTempBranch(ctx, repo.TempBranch, repo.BaseBranchName); err != nil {
-		log.Warn().
-			Err(err).
-			Str("temp_branch", repo.TempBranch).
-			Msg("failed to cleanup temp branch")
-		// Don't return error - just log it
-	}
-
-	// Decrement reference count
-	newCount := atomic.AddInt32(&pr.refCount, -1)
-	pr.lastUsed = time.Now()
+	pr.touch()
+	newCount := pr.refCount.Add(-1)
 
 	log.Debug().
 		Caller().
 		Str("url", repo.CloneURL).
 		Str("temp_branch", repo.TempBranch).
 		Int32("ref_count", newCount).
-		Msg("cleaned up temp branch and released repo")
+		Msg("released repository")
+}
 
-	return nil
+// Update refreshes repo under the lock checks use, and counts as a use so
+// cleanup does not expire a repo that is refreshed but rarely checked.
+func (rm *PersistentRepoManager) Update(ctx context.Context, repo *Repo) error {
+	pr := rm.lookup(repo)
+	if pr == nil {
+		return repo.Update(ctx)
+	}
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	pr.touch()
+	return repo.Update(ctx)
 }
 
 // Clone implements RepoManager interface for EphemeralRepoManager
@@ -371,47 +407,56 @@ func (rm *EphemeralRepoManager) Clone(ctx context.Context, cloneUrl, branchName 
 	return repo, nil
 }
 
-// Cleanup implements RepoManager interface for PersistentRepoManager
-func (rm *PersistentRepoManager) Cleanup() {
-	// Persistent repos are not cleaned up per-request
-	// They're cleaned up by background goroutine based on TTL
-	log.Debug().Caller().Msg("persistent repo manager: cleanup is no-op (managed by background routine)")
-}
-
-// Cleanup implements RepoManager interface for EphemeralRepoManager
-func (rm *EphemeralRepoManager) Cleanup() {
+// Release removes the clone. Other clones, such as another check's or the
+// policy and schema repos kept for the life of the process, are left alone.
+func (rm *EphemeralRepoManager) Release(_ context.Context, repo *Repo) {
 	rm.lock.Lock()
-	defer rm.lock.Unlock()
+	i := slices.Index(rm.repos, repo)
+	if i >= 0 {
+		rm.repos = slices.Delete(rm.repos, i, i+1)
+	}
+	rm.lock.Unlock()
 
-	for _, repo := range rm.repos {
+	if i >= 0 {
 		repo.Wipe()
 	}
 }
 
-// Shutdown stops the background cleanup routine for PersistentRepoManager
-func (rm *PersistentRepoManager) Shutdown() {
-	log.Info().Msg("shutting down persistent repo manager")
-	close(rm.done)
-	if rm.cleanupTicker != nil {
-		rm.cleanupTicker.Stop()
-	}
+// Update refreshes the clone in place.
+func (rm *EphemeralRepoManager) Update(ctx context.Context, repo *Repo) error {
+	return repo.Update(ctx)
 }
 
-// Shutdown implements RepoManager interface for EphemeralRepoManager
+// Shutdown stops the background routines for PersistentRepoManager. It is
+// safe to call more than once.
+func (rm *PersistentRepoManager) Shutdown() {
+	rm.shutdownOnce.Do(func() {
+		log.Info().Msg("shutting down persistent repo manager")
+		close(rm.done)
+	})
+}
+
+// Shutdown removes the clones still held, such as the policy and schema repos.
 func (rm *EphemeralRepoManager) Shutdown() {
-	// No-op for ephemeral manager
-	log.Debug().Caller().Msg("ephemeral repo manager: shutdown is no-op")
+	rm.lock.Lock()
+	repos := rm.repos
+	rm.repos = nil
+	rm.lock.Unlock()
+
+	for _, repo := range repos {
+		repo.Wipe()
+	}
 }
 
 // startCleanupRoutine runs background cleanup for stale repos
 // runs every 15m and trigger cleanupStaleRepos.
 func (rm *PersistentRepoManager) startCleanupRoutine() {
-	rm.cleanupTicker = time.NewTicker(15 * time.Minute)
-	defer rm.cleanupTicker.Stop()
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-rm.cleanupTicker.C:
+		case <-ticker.C:
 			rm.cleanupStaleRepos()
 		case <-rm.done:
 			return
@@ -432,15 +477,15 @@ func (rm *PersistentRepoManager) cleanupStaleRepos() {
 
 	for key, pr := range rm.repos {
 		// Skip if repo is currently in use
-		if atomic.LoadInt32(&pr.refCount) > 0 {
+		if pr.refCount.Load() > 0 {
 			continue
 		}
 
 		// Check if repo is stale
-		if now.Sub(pr.lastUsed) > ttl {
+		if idle := pr.idleFor(now); idle > ttl {
 			log.Info().
 				Str("url", pr.CloneURL).
-				Dur("unused_for", now.Sub(pr.lastUsed)).
+				Dur("unused_for", idle).
 				Msg("removing stale repository from cache")
 
 			pr.Wipe()

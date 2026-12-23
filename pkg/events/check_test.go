@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	generatorsmocks "github.com/zapier/kubechecks/mocks/generator/mocks"
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
 	"github.com/zapier/kubechecks/pkg/affected_apps"
+	"github.com/zapier/kubechecks/pkg/archive"
 	"github.com/zapier/kubechecks/pkg/checks"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/container"
@@ -34,6 +36,7 @@ import (
 // mockRepoManager is a mock implementation of repoManager interface for testing
 type mockRepoManager struct {
 	mock.Mock
+	released []*git.Repo
 }
 
 func (m *mockRepoManager) Clone(ctx context.Context, cloneURL, branchName string) (*git.Repo, error) {
@@ -42,6 +45,10 @@ func (m *mockRepoManager) Clone(ctx context.Context, cloneURL, branchName string
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*git.Repo), args.Error(1)
+}
+
+func (m *mockRepoManager) Release(_ context.Context, repo *git.Repo) {
+	m.released = append(m.released, repo)
 }
 
 // createTestGitRepo creates a minimal git repository for testing using go-git (no git binary)
@@ -448,4 +455,37 @@ func MockInitMatcherFn() MatcherFn {
 	return func(ce *CheckEvent, repo *git.Repo) error {
 		return nil
 	}
+}
+
+// Every repo the manager hands out is released once when the check ends, even
+// one stored under several keys, and even when the check fails.
+func TestProcessReleasesClonedRepos(t *testing.T) {
+	ctx := context.Background()
+	cloneURL := "https://github.com/zapier/kubechecks.git"
+	pr := vcs.PullRequest{Name: "repo", CheckID: 1}
+
+	vcsClient := new(vcsmocks.MockClient)
+	vcsClient.EXPECT().CloneUsername().Return("clone-username")
+	vcsClient.EXPECT().DownloadArchive(mock.Anything, pr).Return("", errors.New("no archive"))
+	vcsClient.EXPECT().MaxCommentLength().Return(65535).Maybe()
+	vcsClient.EXPECT().PostMessage(mock.Anything, pr, mock.Anything).Return(&msg.Message{}, nil).Maybe()
+	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, mock.Anything).Return(nil).Maybe()
+
+	tempDir := createTestGitRepo(t, "main")
+	t.Cleanup(func() { _ = os.RemoveAll(tempDir) })
+	cloned := &git.Repo{Directory: tempDir, BranchName: "main", CloneURL: cloneURL}
+	mockRM := new(mockRepoManager)
+	mockRM.On("Clone", ctx, mock.Anything, "HEAD").Return(cloned, nil)
+
+	cfg := config.ServerConfig{ArchiveCacheDir: t.TempDir()}
+	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: archive.NewManager(cfg, vcsClient)}
+	ce := NewCheckEvent(pr, ctr, mockRM, nil, nil)
+
+	_, err := ce.getRepo(ctx, cloneURL, "")
+	require.NoError(t, err)
+	require.Len(t, ce.clonedRepos, 2)
+
+	_ = ce.Process(ctx)
+
+	assert.Equal(t, []*git.Repo{cloned}, mockRM.released)
 }
