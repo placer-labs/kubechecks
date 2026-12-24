@@ -25,6 +25,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Parse tool versions
+        uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
+        with:
+          postfix: _tool_version
+
       # The production stage runs `/app/kubechecks help` to verify the binary,
       # which executes target-arch code, so arm64 needs emulation. The Go
       # compile itself still cross-compiles on the build platform.
@@ -51,6 +56,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: false
           build-args: |
+            GOLANG_VERSION=${{ env.GOLANG_TOOL_VERSION }}
             GIT_COMMIT=${{ github.sha }}
             GIT_TAG=placer-main
           cache-from: type=gha

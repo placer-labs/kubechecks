@@ -41,12 +41,18 @@ if [[ "${E2E_SKIP_BUILD:-}" != 1 ]]; then
 	*) echo "unsupported docker architecture" >&2; exit 1 ;;
 	esac
 
+	# Build with the Go in .tool-versions, as the Makefile does, and give the fake
+	# GitHub image the Alpine release kubechecks' Dockerfile uses.
+	go_version=$(awk '$1 == "golang" { print $2 }' "$ROOT/.tool-versions")
+	alpine_version=$(sed -n 's/^ARG ALPINE_VERSION=//p' "$ROOT/Dockerfile")
+
 	log "building fakegh ($arch)"
 	(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$E2E/.build/fakegh" ./e2e/fakegh)
-	docker build --quiet -t "$FAKEGH_IMAGE" -f "$E2E/fakegh/Dockerfile" "$E2E" >/dev/null
+	docker build --quiet -t "$FAKEGH_IMAGE" --build-arg ALPINE_VERSION="$alpine_version" -f "$E2E/fakegh/Dockerfile" "$E2E" >/dev/null
 
 	log "building kubechecks image"
 	docker build --quiet --target production -t "$KUBECHECKS_IMAGE" \
+		--build-arg GOLANG_VERSION="$go_version" \
 		--build-arg GIT_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)" --build-arg GIT_TAG=e2e \
 		"$ROOT" >/dev/null
 
