@@ -57,6 +57,9 @@ spec:
     repoURL: http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git
     targetRevision: main
     path: apps/kustomize/overlays/e2e
+    # A named Kustomize version from argocd-cm (see e2e/scripts/setup.sh).
+    kustomize:
+      version: v5-e2e
   destination:
     server: https://kubernetes.default.svc
     namespace: e2e-kustomize
