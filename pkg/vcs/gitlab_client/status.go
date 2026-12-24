@@ -99,6 +99,8 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 
 func convertState(state pkg.CommitState) gitlab.BuildStateValue {
 	switch state {
+	case pkg.StateQueued:
+		return gitlab.Pending
 	case pkg.StateRunning:
 		return gitlab.Running
 	case pkg.StateFailure, pkg.StateError, pkg.StatePanic:

@@ -75,11 +75,12 @@ type (
 		Auth   bool            `json:"auth"`
 	}
 	commitStatus struct {
-		Seq       int    `json:"seq"`
-		SHA       string `json:"sha"`
-		State     string `json:"state"`
-		Context   string `json:"context"`
-		TargetURL string `json:"target_url"`
+		Seq         int    `json:"seq"`
+		SHA         string `json:"sha"`
+		State       string `json:"state"`
+		Description string `json:"description"`
+		Context     string `json:"context"`
+		TargetURL   string `json:"target_url"`
 	}
 	comment struct {
 		ID        int64    `json:"id"`
