@@ -1,7 +1,6 @@
 package preupgrade
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -10,13 +9,12 @@ import (
 	"github.com/kubepug/kubepug/lib"
 	"github.com/kubepug/kubepug/pkg/results"
 	"github.com/masterminds/semver"
-	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/renderer"
-	"github.com/olekukonko/tablewriter/tw"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 
 	"github.com/zapier/kubechecks/pkg"
+	"github.com/zapier/kubechecks/pkg/checks/table"
 	"github.com/zapier/kubechecks/pkg/container"
 	"github.com/zapier/kubechecks/pkg/msg"
 )
@@ -80,90 +78,11 @@ func checkApp(ctx context.Context, ctr container.Container, appName, targetKuber
 	if len(result.DeprecatedAPIs) > 0 || len(result.DeletedAPIs) > 0 {
 
 		if len(result.DeprecatedAPIs) > 0 {
-			outputString = append(outputString, "\n\n**Deprecated APIs**\n")
-			buff := &bytes.Buffer{}
-			table := tablewriter.NewTable(buff,
-				tablewriter.WithRenderer(
-					renderer.NewBlueprint(
-						tw.Rendition{
-							Borders: tw.Border{Left: tw.On, Top: tw.Off, Right: tw.On, Bottom: tw.Off},
-							Settings: tw.Settings{
-								Separators: tw.Separators{BetweenColumns: tw.On},
-								Lines:      tw.Lines{ShowFooterLine: tw.On},
-							},
-						},
-					),
-				),
-				tablewriter.WithConfig(tablewriter.Config{
-					Row: tw.CellConfig{
-						Formatting: tw.CellFormatting{AutoWrap: tw.WrapNone}, // Wrap long content
-						Alignment:  tw.CellAlignment{Global: tw.AlignLeft},   // Left-align rows
-					},
-				}),
-			)
-
-			table.Header([]string{"API Version", "Kind", "Objects", "Docs"})
-			var rows [][]string
-			for _, dep := range result.DeprecatedAPIs {
-				row := []string{
-					fmt.Sprintf("%s/%s", dep.Group, dep.Version),
-					dep.Kind,
-					formatItems(dep.Items),
-					fmt.Sprintf(docLinkFmt, dep.Kind, strings.ToLower(dep.Kind), nextVersion.Major(), nextVersion.Minor()),
-				}
-				rows = append(rows, row)
-			}
-			if err := table.Bulk(rows); err != nil {
-				logger.Error().Caller().Err(err).Str("check", "kubepug").Msg("failed to save rows to table")
-			}
-			if err := table.Render(); err != nil {
-				logger.Error().Caller().Err(err).Str("check", "kubepug").Msg("failed to render table")
-			}
-			outputString = append(outputString, buff.String())
+			outputString = append(outputString, "\n\n**Deprecated APIs**\n", apiTable(logger, result.DeprecatedAPIs, nextVersion))
 		}
 
 		if len(result.DeletedAPIs) > 0 {
-			outputString = append(outputString, "\n\n**Deleted APIs**\n")
-			buff := &bytes.Buffer{}
-			table := tablewriter.NewTable(buff,
-				tablewriter.WithRenderer(
-					renderer.NewBlueprint(
-						tw.Rendition{
-							Borders: tw.Border{Left: tw.On, Top: tw.Off, Right: tw.On, Bottom: tw.Off},
-							Settings: tw.Settings{
-								Separators: tw.Separators{BetweenColumns: tw.On},
-								Lines:      tw.Lines{ShowFooterLine: tw.On},
-							},
-						},
-					),
-				),
-				tablewriter.WithConfig(tablewriter.Config{
-					Row: tw.CellConfig{
-						Formatting: tw.CellFormatting{AutoWrap: tw.WrapNone}, // Wrap long content
-						Alignment:  tw.CellAlignment{Global: tw.AlignLeft},   // Left-align rows
-					},
-				}),
-			)
-
-			table.Header([]string{"API Version", "Kind", "Objects", "Docs"})
-			var rows [][]string
-			for _, dep := range result.DeletedAPIs {
-				row := []string{
-					fmt.Sprintf("%s/%s", dep.Group, dep.Version),
-					dep.Kind,
-					formatItems(dep.Items),
-					fmt.Sprintf(docLinkFmt, dep.Kind, strings.ToLower(dep.Kind), nextVersion.Major(), nextVersion.Minor()),
-				}
-
-				rows = append(rows, row)
-			}
-			if err := table.Bulk(rows); err != nil {
-				logger.Error().Caller().Err(err).Msg("failed to save rows to table")
-			}
-			if err := table.Render(); err != nil {
-				logger.Error().Caller().Err(err).Msg("failed to render table")
-			}
-			outputString = append(outputString, buff.String())
+			outputString = append(outputString, "\n\n**Deleted APIs**\n", apiTable(logger, result.DeletedAPIs, nextVersion))
 		}
 
 	} else {
@@ -211,4 +130,23 @@ func formatItems(items []results.Item) string {
 		itemNames = append(itemNames, item.ObjectName)
 	}
 	return strings.Join(itemNames, "\n")
+}
+
+// apiTable lists the deprecated or deleted APIs, with a link to the
+// deprecation notes for the next Kubernetes version.
+func apiTable(logger zerolog.Logger, apis []results.ResultItem, nextVersion *semver.Version) string {
+	rows := make([][]string, 0, len(apis))
+	for _, dep := range apis {
+		rows = append(rows, []string{
+			fmt.Sprintf("%s/%s", dep.Group, dep.Version),
+			dep.Kind,
+			formatItems(dep.Items),
+			fmt.Sprintf(docLinkFmt, dep.Kind, strings.ToLower(dep.Kind), nextVersion.Major(), nextVersion.Minor()),
+		})
+	}
+	var buf strings.Builder
+	if err := table.Write(&buf, []string{"API Version", "Kind", "Objects", "Docs"}, rows); err != nil {
+		logger.Error().Caller().Err(err).Str("check", "kubepug").Msg("failed to render table")
+	}
+	return buf.String()
 }

@@ -1,12 +1,11 @@
 package git
 
 import (
-	"os"
-	"path/filepath"
 	"time"
 
+	"github.com/zapier/kubechecks/pkg"
+
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/rs/zerolog/log"
 )
 
 var (
@@ -139,21 +138,6 @@ func init() {
 	r.MustRegister(repoCacheMisses)
 }
 
-// calculateDirSize calculates the total size of a directory in bytes
-func calculateDirSize(path string) (int64, error) {
-	var size int64
-	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			size += info.Size()
-		}
-		return nil
-	})
-	return size, err
-}
-
 // updateCacheMetrics updates cache size and count metrics
 func (rm *PersistentRepoManager) updateCacheMetrics() {
 	rm.lock.RLock()
@@ -162,18 +146,11 @@ func (rm *PersistentRepoManager) updateCacheMetrics() {
 	// Update count
 	repoCacheCount.Set(float64(len(rm.repos)))
 
-	// Calculate total size
-	var totalSize int64
+	dirs := make([]string, 0, len(rm.repos))
 	for _, pr := range rm.repos {
-		size, err := calculateDirSize(pr.Directory)
-		if err != nil {
-			log.Warn().Err(err).Str("dir", pr.Directory).Msg("failed to calculate repo size")
-			continue
-		}
-		totalSize += size
+		dirs = append(dirs, pr.Directory)
 	}
-
-	repoCacheSizeBytes.Set(float64(totalSize))
+	repoCacheSizeBytes.Set(float64(pkg.TotalDirSize(dirs, "repo")))
 }
 
 // startMetricsUpdateRoutine periodically updates cache metrics

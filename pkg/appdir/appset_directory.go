@@ -86,23 +86,11 @@ func (d *AppSetDirectory) Union(other *AppSetDirectory) *AppSetDirectory {
 func (d *AppSetDirectory) ProcessAppSet(app v1alpha1.ApplicationSet) {
 	appName := app.GetName()
 
-	src := app.Spec.Template.Spec.GetSource()
-
-	// common data
-	srcPath := src.Path
 	d.AddAppSet(&app)
 
 	// handle extra helm paths
-	if helm := src.Helm; helm != nil {
-		for _, param := range helm.FileParameters {
-			path := filepath.Join(srcPath, param.Path)
-			d.AddFile(appName, path)
-		}
-
-		for _, valueFilePath := range helm.ValueFiles {
-			path := filepath.Join(srcPath, valueFilePath)
-			d.AddFile(appName, path)
-		}
+	for _, path := range helmFilePaths(app.Spec.Template.Spec.GetSource()) {
+		d.AddFile(appName, path)
 	}
 
 	// Register Git generator path patterns so that changes under those
@@ -196,6 +184,20 @@ func (d *AppSetDirectory) FindAppSetsBasedOnChangeList(changeList []string, repo
 	// AppSets that were discovered via the cluster API (not via files in the
 	// PR). This is what catches PRs that only touch values/variants files,
 	// not the AppSet manifest itself.
+	// addKnown adds the named AppSets known from the cluster, once each.
+	addKnown := func(names []string) {
+		for _, name := range names {
+			if _, exists := appsSet[name]; exists {
+				continue
+			}
+			appSet, ok := d.appSetsMap[name]
+			if !ok {
+				continue
+			}
+			appsSet[name] = struct{}{}
+			appSets = append(appSets, appSet)
+		}
+	}
 	for _, changePath := range changeList {
 		// Normalize to forward-slash relative path for glob matching.
 		cleanPath := path.Clean(strings.TrimPrefix(changePath, "/"))
@@ -208,17 +210,7 @@ func (d *AppSetDirectory) FindAppSetsBasedOnChangeList(changeList []string, repo
 			if !anyParentMatches(pattern, cleanPath) {
 				continue
 			}
-			for _, name := range appNames {
-				if _, exists := appsSet[name]; exists {
-					continue
-				}
-				appSet, ok := d.appSetsMap[name]
-				if !ok {
-					continue
-				}
-				appsSet[name] = struct{}{}
-				appSets = append(appSets, appSet)
-			}
+			addKnown(appNames)
 		}
 
 		// File generators: match the changed file path directly against the
@@ -229,17 +221,7 @@ func (d *AppSetDirectory) FindAppSetsBasedOnChangeList(changeList []string, repo
 			if err != nil || !ok {
 				continue
 			}
-			for _, name := range appNames {
-				if _, exists := appsSet[name]; exists {
-					continue
-				}
-				appSet, ok := d.appSetsMap[name]
-				if !ok {
-					continue
-				}
-				appsSet[name] = struct{}{}
-				appSets = append(appSets, appSet)
-			}
+			addKnown(appNames)
 		}
 	}
 
@@ -273,14 +255,7 @@ func appSetGetSourcePath(app *v1alpha1.ApplicationSet) string {
 }
 
 func (d *AppSetDirectory) GetAppSets(filter func(stub v1alpha1.ApplicationSet) bool) []v1alpha1.ApplicationSet {
-	var result []v1alpha1.ApplicationSet
-	for _, value := range d.appSetsMap {
-		if filter != nil && !filter(value) {
-			continue
-		}
-		result = append(result, value)
-	}
-	return result
+	return filterValues(d.appSetsMap, filter)
 }
 
 func (d *AppSetDirectory) AddAppSet(appSet *v1alpha1.ApplicationSet) {
@@ -316,21 +291,11 @@ func (d *AppSetDirectory) RemoveAppSet(app v1alpha1.ApplicationSet) {
 
 	// Clean up app from appSetDirs
 	sourcePath := appSetGetSourcePath(&app)
-	d.appSetDirs[sourcePath] = removeFromSlice[string](d.appSetDirs[sourcePath], app.Name, func(a, b string) bool { return a == b })
+	d.appSetDirs[sourcePath] = removeFirst(d.appSetDirs[sourcePath], app.Name)
 
 	// Clean up app from appSetFiles
-	src := app.Spec.Template.Spec.GetSource()
-	srcPath := src.Path
-	if helm := src.Helm; helm != nil {
-		for _, param := range helm.FileParameters {
-			path := filepath.Join(srcPath, param.Path)
-			d.appSetFiles[path] = removeFromSlice[string](d.appSetFiles[path], app.Name, func(a, b string) bool { return a == b })
-		}
-
-		for _, valueFilePath := range helm.ValueFiles {
-			path := filepath.Join(srcPath, valueFilePath)
-			d.appSetFiles[path] = removeFromSlice[string](d.appSetFiles[path], app.Name, func(a, b string) bool { return a == b })
-		}
+	for _, path := range helmFilePaths(app.Spec.Template.Spec.GetSource()) {
+		d.appSetFiles[path] = removeFirst(d.appSetFiles[path], app.Name)
 	}
 
 	// Clean up Git generator patterns
@@ -354,18 +319,17 @@ func (d *AppSetDirectory) unregisterGitGen(appName string, g *v1alpha1.GitGenera
 	if g == nil {
 		return
 	}
-	eq := func(a, b string) bool { return a == b }
 	for _, dir := range g.Directories {
 		if dir.Path == "" {
 			continue
 		}
-		d.appSetDirPatterns[dir.Path] = removeFromSlice[string](d.appSetDirPatterns[dir.Path], appName, eq)
+		d.appSetDirPatterns[dir.Path] = removeFirst(d.appSetDirPatterns[dir.Path], appName)
 	}
 	for _, f := range g.Files {
 		if f.Path == "" {
 			continue
 		}
-		d.appSetFilePatterns[f.Path] = removeFromSlice[string](d.appSetFilePatterns[f.Path], appName, eq)
+		d.appSetFilePatterns[f.Path] = removeFirst(d.appSetFilePatterns[f.Path], appName)
 	}
 }
 

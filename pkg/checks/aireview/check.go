@@ -478,8 +478,6 @@ func inlineContext(renderedDiff string, yamlManifests []string) (string, string)
 	return diff, strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
 }
 
-// readInRepo reads a file by its path in the repo. It refuses paths that
-// leave the repo, including through a symlink the PR adds.
 // suggestableFiles are the changed files present in the checkout: a review
 // comment on a deleted file, or on the old name of a renamed one, is refused,
 // and with it the whole review.
@@ -501,6 +499,8 @@ func suggestableFiles(request checks.Request) []string {
 	return files
 }
 
+// readInRepo reads a file by its path in the repo. It refuses paths that
+// leave the repo, including through a symlink the PR adds.
 func readInRepo(repoDir, name string) ([]byte, error) {
 	root, err := os.OpenRoot(repoDir)
 	if err != nil {

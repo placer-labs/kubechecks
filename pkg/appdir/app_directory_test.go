@@ -200,13 +200,13 @@ func TestFindAppsBasedOnChangeList_RootPath(t *testing.T) {
 	assert.Equal(t, "example-application-production", apps[0].Name)
 }
 
-// TestRemoveFromSlice performs tests on the removeFromSlice function.
+// TestRemoveFromSlice performs tests on the removeFirst function.
 func TestRemoveFromSlice(t *testing.T) {
 	// Test for integers
 	ints := []int{1, 2, 3, 4, 5}
 	intsAfterRemoval := []int{1, 2, 4, 5}
 	intsTest := func(t *testing.T) {
-		result := removeFromSlice(ints, 3, func(a, b int) bool { return a == b })
+		result := removeFirst(ints, 3)
 		if !reflect.DeepEqual(result, intsAfterRemoval) {
 			t.Errorf("Expected %v, got %v", intsAfterRemoval, result)
 		}
@@ -216,7 +216,7 @@ func TestRemoveFromSlice(t *testing.T) {
 	strings := []string{"apple", "banana", "cherry", "date"}
 	stringsAfterRemoval := []string{"apple", "cherry", "date"}
 	stringsTest := func(t *testing.T) {
-		result := removeFromSlice(strings, "banana", func(a, b string) bool { return a == b })
+		result := removeFirst(strings, "banana")
 		if !reflect.DeepEqual(result, stringsAfterRemoval) {
 			t.Errorf("Expected %v, got %v", stringsAfterRemoval, result)
 		}
@@ -226,6 +226,22 @@ func TestRemoveFromSlice(t *testing.T) {
 	t.Run("Integers", intsTest)
 	t.Run("Strings", stringsTest)
 	// Add more subtests for different generic types if necessary
+}
+
+func TestHelmFilePaths(t *testing.T) {
+	assert.Nil(t, helmFilePaths(v1alpha1.ApplicationSource{Path: "app"}))
+	assert.Equal(t, []string{"app/files/a.json", "app/values.yaml", "shared/values.yaml"}, helmFilePaths(v1alpha1.ApplicationSource{
+		Path: "app",
+		Helm: &v1alpha1.ApplicationSourceHelm{
+			FileParameters: []v1alpha1.HelmFileParameter{{Path: "files/a.json"}},
+			ValueFiles:     []string{"values.yaml", "../shared/values.yaml"},
+		},
+	}))
+}
+
+func TestRemoveFirstKeepsLaterDuplicates(t *testing.T) {
+	assert.Equal(t, []string{"b", "a"}, removeFirst([]string{"a", "b", "a"}, "a"))
+	assert.Equal(t, []string{"x"}, removeFirst([]string{"x"}, "missing"))
 }
 
 // Removing a multi-source app forgets every source's paths and files.

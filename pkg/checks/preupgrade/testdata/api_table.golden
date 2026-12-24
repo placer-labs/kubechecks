@@ -1,0 +1,5 @@
+│  API VERSION   │       KIND        │  OBJECTS   │                                                              DOCS                                                               │
+├────────────────┼───────────────────┼────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ policy/v1beta1 │ PodSecurityPolicy │ restricted │ [PodSecurityPolicy Deprecation Notes](https://kubernetes.io/docs/reference/using-api/deprecation-guide/#podsecuritypolicy-v125) │
+│                │                   │ privileged │                                                                                                                                 │
+│ batch/v1beta1  │ CronJob           │ nightly    │ [CronJob Deprecation Notes](https://kubernetes.io/docs/reference/using-api/deprecation-guide/#cronjob-v125)                     │

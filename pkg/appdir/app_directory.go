@@ -174,8 +174,14 @@ func isDefaultBranch(branch, defaultBranch string) bool {
 }
 
 func (d *AppDirectory) GetApps(filter func(stub v1alpha1.Application) bool) []v1alpha1.Application {
-	var result []v1alpha1.Application
-	for _, value := range d.appsMap {
+	return filterValues(d.appsMap, filter)
+}
+
+// filterValues returns the values of m that filter keeps, or all of them if
+// filter is nil, in map order.
+func filterValues[T any](m map[string]T, filter func(T) bool) []T {
+	var result []T
+	for _, value := range m {
 		if filter != nil && !filter(value) {
 			continue
 		}
@@ -203,17 +209,8 @@ func (d *AppDirectory) AddApp(app v1alpha1.Application) {
 		d.appsMap[app.Name] = app
 		d.addDir(app.Name, sourcePath)
 
-		// handle extra helm paths
-		if helm := src.Helm; helm != nil {
-			for _, param := range helm.FileParameters {
-				path := filepath.Join(sourcePath, param.Path)
-				d.addFile(app.Name, path)
-			}
-
-			for _, valueFilePath := range helm.ValueFiles {
-				path := filepath.Join(sourcePath, valueFilePath)
-				d.addFile(app.Name, path)
-			}
+		for _, path := range helmFilePaths(src) {
+			d.addFile(app.Name, path)
 		}
 	}
 }
@@ -246,20 +243,10 @@ func (d *AppDirectory) RemoveApp(app v1alpha1.Application) {
 	delete(d.appsMap, app.Name)
 
 	// Clean up every source's dirs and files, as AddApp added them
-	same := func(a, b string) bool { return a == b }
 	for _, src := range getSources(app) {
-		d.appDirs[src.Path] = removeFromSlice[string](d.appDirs[src.Path], app.Name, same)
-
-		if helm := src.Helm; helm != nil {
-			for _, param := range helm.FileParameters {
-				path := filepath.Join(src.Path, param.Path)
-				d.appFiles[path] = removeFromSlice[string](d.appFiles[path], app.Name, same)
-			}
-
-			for _, valueFilePath := range helm.ValueFiles {
-				path := filepath.Join(src.Path, valueFilePath)
-				d.appFiles[path] = removeFromSlice[string](d.appFiles[path], app.Name, same)
-			}
+		d.appDirs[src.Path] = removeFirst(d.appDirs[src.Path], app.Name)
+		for _, path := range helmFilePaths(src) {
+			d.appFiles[path] = removeFirst(d.appFiles[path], app.Name)
 		}
 	}
 }
@@ -314,11 +301,26 @@ func takeFirst[T any](a, _ T) T {
 	return a
 }
 
-func removeFromSlice[T any](slice []T, element T, equal func(T, T) bool) []T {
-	for i, j := range slice {
-		if equal(j, element) {
-			return append(slice[:i], slice[i+1:]...)
-		}
+// removeFirst removes the first element equal to v.
+func removeFirst[T comparable](s []T, v T) []T {
+	if i := slices.Index(s, v); i >= 0 {
+		return slices.Delete(s, i, i+1)
 	}
-	return slice
+	return s
+}
+
+// helmFilePaths are the Helm file parameters and value files of src, as
+// repo paths.
+func helmFilePaths(src v1alpha1.ApplicationSource) []string {
+	if src.Helm == nil {
+		return nil
+	}
+	paths := make([]string, 0, len(src.Helm.FileParameters)+len(src.Helm.ValueFiles))
+	for _, param := range src.Helm.FileParameters {
+		paths = append(paths, filepath.Join(src.Path, param.Path))
+	}
+	for _, valueFile := range src.Helm.ValueFiles {
+		paths = append(paths, filepath.Join(src.Path, valueFile))
+	}
+	return paths
 }

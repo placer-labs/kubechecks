@@ -10,9 +10,6 @@ import (
 	"strings"
 
 	"github.com/ghodss/yaml"
-	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/renderer"
-	"github.com/olekukonko/tablewriter/tw"
 	"github.com/open-policy-agent/conftest/output"
 	"github.com/open-policy-agent/conftest/parser"
 	"github.com/open-policy-agent/conftest/runner"
@@ -22,6 +19,7 @@ import (
 
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/checks"
+	"github.com/zapier/kubechecks/pkg/checks/table"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/telemetry"
@@ -217,27 +215,6 @@ func (c *Checker) Check(ctx context.Context, request checks.Request) (msg.Result
 // The table omits success messages to reduce noise and includes file, message, and status (failed, warning, skipped).
 // The formatted table is then rendered and written to the given io.Writer 'w'.
 func formatConftestResults(w io.Writer, checkResults []output.CheckResult, vcs emojiable) error {
-	//table := tablewriter.NewWriter(w)
-	table := tablewriter.NewTable(w,
-		tablewriter.WithRenderer(
-			renderer.NewBlueprint(
-				tw.Rendition{
-					Borders: tw.Border{Left: tw.On, Top: tw.Off, Right: tw.On, Bottom: tw.Off},
-					Settings: tw.Settings{
-						Separators: tw.Separators{BetweenColumns: tw.On},
-						Lines:      tw.Lines{ShowFooterLine: tw.On},
-					},
-				},
-			),
-		),
-		tablewriter.WithConfig(tablewriter.Config{
-			Row: tw.CellConfig{
-				Formatting: tw.CellFormatting{AutoWrap: tw.WrapNone}, // Wrap long content
-				Alignment:  tw.CellAlignment{Global: tw.AlignLeft},   // Left-align rows
-			},
-		}),
-	)
-	table.Header([]string{" ", "file", "message"})
 
 	var tableData [][]string
 	for _, checkResult := range checkResults {
@@ -258,13 +235,11 @@ func formatConftestResults(w io.Writer, checkResults []output.CheckResult, vcs e
 		}
 	}
 
-	if len(tableData) > 0 {
-		if err := table.Bulk(tableData); err != nil {
-			return errors.Wrap(err, "failed to add rows to table")
-		}
-		if err := table.Render(); err != nil {
-			return errors.Wrap(err, "failed to render table")
-		}
+	if len(tableData) == 0 {
+		return nil
+	}
+	if err := table.Write(w, []string{" ", "file", "message"}, tableData); err != nil {
+		return errors.Wrap(err, "failed to render table")
 	}
 	return nil
 }

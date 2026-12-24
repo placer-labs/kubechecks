@@ -14,8 +14,6 @@ import (
 	"github.com/zapier/kubechecks/pkg/container"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -55,67 +53,25 @@ func (ctrl *ApplicationSetWatcher) HasSynced() bool {
 	return ctrl.appInformer.HasSynced()
 }
 
-// Run starts the Application CRD controller.
+// Run starts the ApplicationSet CRD controller.
 func (ctrl *ApplicationSetWatcher) Run(ctx context.Context) {
-	log.Info().Msg("starting ApplicationSet Controller")
-
-	defer runtime.HandleCrash()
-
-	go ctrl.appInformer.Run(ctx.Done())
-
-	if !cache.WaitForCacheSync(ctx.Done(), ctrl.appInformer.HasSynced) {
-		log.Error().Msg("Timed out waiting for caches to sync")
-		return
-	}
-
-	<-ctx.Done()
+	runInformer(ctx, "ApplicationSet", ctrl.appInformer)
 }
 
 func (ctrl *ApplicationSetWatcher) newApplicationSetInformerAndLister(refreshTimeout time.Duration, cfg config.ServerConfig) (cache.SharedIndexInformer, applisters.ApplicationSetLister) {
-	watchNamespace := cfg.ArgoCDNamespace
-	// If we have at least one additional namespace configured, we need to
-	// watch on them all.
-	if len(cfg.AdditionalAppsNamespaces) > 0 {
-		watchNamespace = ""
-	}
-
-	informer := cache.NewSharedIndexInformer(
-		&cache.ListWatch{
-			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (apiruntime.Object, error) {
-				// We are only interested in apps that exist in namespaces the
-				// user wants to be enabled.
-				appList, err := ctrl.applicationClientset.ArgoprojV1alpha1().ApplicationSets(watchNamespace).List(ctx, options)
-				if err != nil {
-					return nil, err
-				}
-				newItems := []appv1alpha1.ApplicationSet{}
-				for _, appSet := range appList.Items {
-					if isAppNamespaceAllowed(&appSet.ObjectMeta, cfg) {
-						newItems = append(newItems, appSet)
-					}
-				}
-				appList.Items = newItems
-				return appList, nil
-			},
-			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-				return ctrl.applicationClientset.ArgoprojV1alpha1().ApplicationSets(watchNamespace).Watch(ctx, options)
-			},
+	appSets := ctrl.applicationClientset.ArgoprojV1alpha1().ApplicationSets(watchNamespace(cfg))
+	informer := newAllowedNamespacesInformer(cfg, &appv1alpha1.ApplicationSet{}, refreshTimeout,
+		func(ctx context.Context, options metav1.ListOptions) (apiruntime.Object, error) {
+			return appSets.List(ctx, options)
 		},
-		&appv1alpha1.ApplicationSet{},
-		refreshTimeout,
-		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
-	)
-	AppSetLister := applisters.NewApplicationSetLister(informer.GetIndexer())
-	if _, err := informer.AddEventHandler(
+		appSets.Watch,
 		cache.ResourceEventHandlerFuncs{
 			AddFunc:    ctrl.onApplicationSetAdded,
 			UpdateFunc: ctrl.onApplicationSetUpdated,
 			DeleteFunc: ctrl.onApplicationSetDeleted,
 		},
-	); err != nil {
-		log.Error().Err(err).Msg("failed to add event handler for Application Set")
-	}
-	return informer, AppSetLister
+	)
+	return informer, applisters.NewApplicationSetLister(informer.GetIndexer())
 }
 
 // onAdd is the function executed when the informer notifies the
@@ -125,11 +81,7 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetAdded(obj any) {
 	if !ok {
 		return
 	}
-	key, err := cache.MetaNamespaceKeyFunc(obj)
-	if err != nil {
-		log.Error().Err(err).Msg("appsetwatcher: could not get key for added application")
-	}
-	log.Info().Str("key", key).Msg("appsetwatcher: onApplicationAdded")
+	log.Info().Str("key", objectKey(obj, "appsetwatcher", "added")).Msg("appsetwatcher: onApplicationAdded")
 	ctrl.vcsToArgoMap.AddAppSet(appSet)
 }
 
@@ -140,10 +92,7 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetUpdated(old, new any) {
 		return
 	}
 
-	key, err := cache.MetaNamespaceKeyFunc(new)
-	if err != nil {
-		log.Warn().Err(err).Msg("appsetwatcher: could not get key for updated applicationset")
-	}
+	key := objectKey(new, "appsetwatcher", "updated")
 
 	// The whole spec (generators and template), labels and annotations, but
 	// not status, which changes as the ApplicationSet is reconciled.
@@ -159,12 +108,7 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetDeleted(obj any) {
 	if !ok {
 		return
 	}
-	key, err := cache.MetaNamespaceKeyFunc(obj)
-	if err != nil {
-		log.Warn().Err(err).Msg("appsetwatcher: could not get key for deleted applicationset")
-	}
-
-	log.Info().Str("key", key).Msg("appsetwatcher: onApplicationSetDeleted")
+	log.Info().Str("key", objectKey(obj, "appsetwatcher", "deleted")).Msg("appsetwatcher: onApplicationSetDeleted")
 	ctrl.vcsToArgoMap.DeleteAppSet(app)
 }
 func canProcessAppSet(obj any) (*appv1alpha1.ApplicationSet, bool) {

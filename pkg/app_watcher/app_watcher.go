@@ -14,8 +14,6 @@ import (
 	"github.com/rs/zerolog/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/zapier/kubechecks/pkg/appdir"
@@ -67,18 +65,7 @@ func (ctrl *ApplicationWatcher) HasSynced() bool {
 
 // Run starts the Application CRD controller.
 func (ctrl *ApplicationWatcher) Run(ctx context.Context, processors int) {
-	log.Info().Msg("starting Application Controller")
-
-	defer runtime.HandleCrash()
-
-	go ctrl.appInformer.Run(ctx.Done())
-
-	if !cache.WaitForCacheSync(ctx.Done(), ctrl.appInformer.HasSynced) {
-		log.Error().Msg("Timed out waiting for caches to sync")
-		return
-	}
-
-	<-ctx.Done()
+	runInformer(ctx, "Application", ctrl.appInformer)
 }
 
 // onAdd is the function executed when the informer notifies the
@@ -88,11 +75,7 @@ func (ctrl *ApplicationWatcher) onApplicationAdded(obj any) {
 	if !ok {
 		return
 	}
-	key, err := cache.MetaNamespaceKeyFunc(obj)
-	if err != nil {
-		log.Error().Err(err).Msg("appwatcher: could not get key for added application")
-	}
-	log.Info().Str("key", key).Msg("appwatcher: onApplicationAdded")
+	log.Info().Str("key", objectKey(obj, "appwatcher", "added")).Msg("appwatcher: onApplicationAdded")
 	ctrl.vcsToArgoMap.AddApp(app)
 }
 
@@ -103,10 +86,7 @@ func (ctrl *ApplicationWatcher) onApplicationUpdated(old, new any) {
 		return
 	}
 
-	key, err := cache.MetaNamespaceKeyFunc(new)
-	if err != nil {
-		log.Warn().Err(err).Msg("appwatcher: could not get key for updated application")
-	}
+	key := objectKey(new, "appwatcher", "updated")
 
 	// Checks read the cached Application's whole spec (destination, project,
 	// sync policy, ...) and its labels and annotations. Status is left out:
@@ -123,18 +103,13 @@ func (ctrl *ApplicationWatcher) onApplicationDeleted(obj any) {
 	if !ok {
 		return
 	}
-	key, err := cache.MetaNamespaceKeyFunc(obj)
-	if err != nil {
-		log.Warn().Err(err).Msg("appwatcher: could not get key for deleted application")
-	}
-
-	log.Info().Str("key", key).Msg("appwatcher: onApplicationDeleted")
+	log.Info().Str("key", objectKey(obj, "appwatcher", "deleted")).Msg("appwatcher: onApplicationDeleted")
 	ctrl.vcsToArgoMap.DeleteApp(app)
 }
 
 // isAppNamespaceAllowed is used by both the ApplicationWatcher and the ApplicationSetWatcher
-func isAppNamespaceAllowed(meta *metav1.ObjectMeta, cfg config.ServerConfig) bool {
-	return meta.Namespace == cfg.ArgoCDNamespace || glob.MatchStringInList(cfg.AdditionalAppsNamespaces, meta.Namespace, glob.REGEXP)
+func isAppNamespaceAllowed(namespace string, cfg config.ServerConfig) bool {
+	return namespace == cfg.ArgoCDNamespace || glob.MatchStringInList(cfg.AdditionalAppsNamespaces, namespace, glob.REGEXP)
 }
 
 /*
@@ -149,51 +124,19 @@ newApplicationInformerAndLister use the data from the informer's cache to provid
 the load on the API Server and hides some complexity.
 */
 func (ctrl *ApplicationWatcher) newApplicationInformerAndLister(refreshTimeout time.Duration, cfg config.ServerConfig) (cache.SharedIndexInformer, applisters.ApplicationLister) {
-
-	watchNamespace := cfg.ArgoCDNamespace
-	// If we have at least one additional namespace configured, we need to
-	// watch on them all.
-	if len(cfg.AdditionalAppsNamespaces) > 0 {
-		watchNamespace = ""
-	}
-
-	informer := cache.NewSharedIndexInformer(
-		&cache.ListWatch{
-			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (apiruntime.Object, error) {
-				// We are only interested in apps that exist in namespaces the
-				// user wants to be enabled.
-				appList, err := ctrl.applicationClientset.ArgoprojV1alpha1().Applications(watchNamespace).List(ctx, options)
-				if err != nil {
-					return nil, err
-				}
-				newItems := []appv1alpha1.Application{}
-				for _, app := range appList.Items {
-					if isAppNamespaceAllowed(&app.ObjectMeta, cfg) {
-						newItems = append(newItems, app)
-					}
-				}
-				appList.Items = newItems
-				return appList, nil
-			},
-			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-				return ctrl.applicationClientset.ArgoprojV1alpha1().Applications(watchNamespace).Watch(ctx, options)
-			},
+	apps := ctrl.applicationClientset.ArgoprojV1alpha1().Applications(watchNamespace(cfg))
+	informer := newAllowedNamespacesInformer(cfg, &appv1alpha1.Application{}, refreshTimeout,
+		func(ctx context.Context, options metav1.ListOptions) (apiruntime.Object, error) {
+			return apps.List(ctx, options)
 		},
-		&appv1alpha1.Application{},
-		refreshTimeout,
-		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
-	)
-	lister := applisters.NewApplicationLister(informer.GetIndexer())
-	if _, err := informer.AddEventHandler(
+		apps.Watch,
 		cache.ResourceEventHandlerFuncs{
 			AddFunc:    ctrl.onApplicationAdded,
 			UpdateFunc: ctrl.onApplicationUpdated,
 			DeleteFunc: ctrl.onApplicationDeleted,
 		},
-	); err != nil {
-		log.Error().Err(err).Msg("failed to add event handler")
-	}
-	return informer, lister
+	)
+	return informer, applisters.NewApplicationLister(informer.GetIndexer())
 }
 
 // objectChanged reports whether the spec, labels or annotations differ.
