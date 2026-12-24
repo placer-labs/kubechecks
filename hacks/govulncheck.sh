@@ -5,6 +5,12 @@ set -euo pipefail
 
 version=v1.11.0
 
+# Scan the standard library the image ships with (.tool-versions, the
+# Dockerfile's GOLANG_VERSION), not the go.mod minimum that GOTOOLCHAIN=auto
+# would pick. Fixes in Go patch releases are otherwise reported as open.
+GOTOOLCHAIN="go$(awk '$1 == "golang" { print $2 }' "$(dirname "$0")/../.tool-versions")"
+export GOTOOLCHAIN
+
 # Both are in k8s.io/kubernetes and have no fixed version. Drop an ID once a
 # release fixes it, so the bump is not missed.
 allowed=(

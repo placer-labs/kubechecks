@@ -211,8 +211,8 @@ func (c *Checker) Check(ctx context.Context, request checks.Request) (retResult 
 	changedFilesContent := buildChangedFilesContent(request)
 
 	// Bundle diff, manifests, and Helm values inline so the LLM can start reviewing immediately
-	renderedManifestsText := strings.Join(request.YamlManifests, "\n---\n")
-	userPrompt := aireview.BuildUserPrompt(request.AppName, request.PRTitle, request.PRDescription, renderedDiff, renderedManifestsText, helmValues, changedFilesContent, toolNames)
+	inlineDiff, renderedManifestsText := inlineContext(renderedDiff, request.YamlManifests)
+	userPrompt := aireview.BuildUserPrompt(request.AppName, request.PRTitle, request.PRDescription, inlineDiff, renderedManifestsText, helmValues, changedFilesContent, toolNames)
 
 	// Run the agentic loop — blocking call
 	var eventID string
@@ -452,4 +452,11 @@ func formatSourceInfo(app v1alpha1.Application) string {
 		parts = append(parts, info)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// inlineContext is the diff and manifests put in the prompt. It leaves out
+// the same kinds as the get_diff and get_rendered_manifests tools (CRDs,
+// Secrets, and manifests whose kind can't be read).
+func inlineContext(renderedDiff string, yamlManifests []string) (string, string) {
+	return tools.FilterDiff(renderedDiff), strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
 }

@@ -124,3 +124,18 @@ func TestBuildChangedFilesContent(t *testing.T) {
 		})
 	}
 }
+
+// The prompt leaves out Secrets, like the tools do.
+func TestInlineContextLeavesOutSecrets(t *testing.T) {
+	diff, manifests := inlineContext(
+		"===== /Secret default/db ======\n+password: c2VjcmV0\n===== apps/Deployment default/web ======\n+replicas: 5",
+		[]string{
+			"apiVersion: v1\nkind: Secret\nmetadata:\n  name: db\ndata:\n  password: c2VjcmV0",
+			"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web",
+		},
+	)
+	assert.Contains(t, diff, "replicas: 5")
+	assert.NotContains(t, diff, "c2VjcmV0")
+	assert.Contains(t, manifests, "Deployment")
+	assert.NotContains(t, manifests, "c2VjcmV0")
+}

@@ -30,7 +30,7 @@ func DiffTool(diff string) aireview.Tool {
 			if diff == "" {
 				return "No changes detected.", nil
 			}
-			filtered := filterDiffSections(diff)
+			filtered := FilterDiff(diff)
 			if filtered == "" {
 				return "No changes detected (CRDs and Secrets excluded).", nil
 			}
@@ -39,10 +39,10 @@ func DiffTool(diff string) aireview.Tool {
 	)
 }
 
-// filterDiffSections removes excluded resource kinds from the unified diff output.
+// FilterDiff removes excluded resource kinds from the unified diff output.
 // Diff sections are delimited by "===== group/kind namespace/name ======" headers.
 // The header format is: "===== {Group}/{Kind} {Namespace}/{Name} ======"
-func filterDiffSections(diff string) string {
+func FilterDiff(diff string) string {
 	sections := strings.Split(diff, "===== ")
 	var kept []string
 	for _, section := range sections {
@@ -92,7 +92,7 @@ func RenderedManifestsTool(yamlManifests []string) aireview.Tool {
 		"Get the full rendered YAML manifests that will be applied (CRDs and Secrets excluded). Use this when you need more context beyond the diff, such as checking resource requests/limits, probes, or other fields that were not changed but are relevant to the review.",
 		emptyInputSchema,
 		func(ctx context.Context, input json.RawMessage) (string, error) {
-			filtered := filterManifests(yamlManifests)
+			filtered := FilterManifests(yamlManifests)
 			if len(filtered) == 0 {
 				return "No manifests available (CRDs and Secrets excluded).", nil
 			}
@@ -112,8 +112,9 @@ var excludedKinds = map[string]bool{
 	"Secret":                   true,
 }
 
-// filterManifests removes excluded resource kinds from the manifest list.
-func filterManifests(manifests []string) []string {
+// FilterManifests removes excluded resource kinds, and manifests whose kind
+// can't be read, from the manifest list.
+func FilterManifests(manifests []string) []string {
 	var filtered []string
 	for _, m := range manifests {
 		if isExcludedKind(m) {
