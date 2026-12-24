@@ -69,6 +69,7 @@ func TestHookQueueFullPostOutlivesRequest(t *testing.T) {
 	client := vcsmocks.NewMockClient(t)
 	client.On("VerifyHook", mock.Anything, mock.Anything).Return([]byte("{}"), nil)
 	client.On("ParseHook", mock.Anything, mock.Anything, mock.Anything).Return(pr, nil)
+	client.On("CommitStatus", mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.On("PostMessage", mock.Anything, pr, mock.Anything).
 		Run(func(args mock.Arguments) {
 			ctx := args.Get(0).(context.Context)

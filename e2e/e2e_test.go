@@ -67,6 +67,10 @@ func TestPlainManifestChange(t *testing.T) {
 	if !r.Pending {
 		t.Error("no pending status was set while the check ran")
 	}
+	st := e.state(t)
+	if !hasStatusDescribed(st, pr.headSHA(), since, "pending", "Queued") || !hasStatusDescribed(st, pr.headSHA(), since, "pending", "Running") {
+		t.Error("the check was not reported as queued and then running")
+	}
 	if r.Context != "kubechecks (e2e)" {
 		t.Errorf("commit status context %q, want %q", r.Context, "kubechecks (e2e)")
 	}
@@ -242,9 +246,9 @@ func TestShutdownMidCheckSettlesStatus(t *testing.T) {
 	since := e.state(t).seq()
 	e.trigger(t, "pull_request", pullRequestEvent(pr, "opened"))
 
-	// Wait until the check has set its pending status.
+	// Wait until the check is running, not just queued.
 	deadline := time.Now().Add(time.Minute)
-	for !hasStatus(e.state(t), pr.headSHA(), since, "pending") {
+	for !hasStatusDescribed(e.state(t), pr.headSHA(), since, "pending", "Running") {
 		if time.Now().After(deadline) {
 			t.Fatal("the check never set a pending status")
 		}
@@ -263,6 +267,17 @@ func TestShutdownMidCheckSettlesStatus(t *testing.T) {
 	if r.State == "success" {
 		t.Errorf("commit status %q for a check that never finished", r.State)
 	}
+}
+
+// hasStatusDescribed is hasStatus for a status with the given description,
+// such as "Queued" or "Running", which GitHub both shows as pending.
+func hasStatusDescribed(s fakeState, sha string, since int, state, description string) bool {
+	for _, st := range s.Statuses {
+		if st.SHA == sha && st.Seq > since && st.State == state && st.Description == description {
+			return true
+		}
+	}
+	return false
 }
 
 func hasStatus(s fakeState, sha string, since int, state string) bool {
