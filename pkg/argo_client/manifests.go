@@ -577,18 +577,18 @@ func packageApp(
 	// Process kustomization dependencies
 	relKustPath := filepath.Join(appPath, "kustomization.yaml")
 	if _, err := os.Stat(filepath.Join(destDir, relKustPath)); err == nil {
-		kustFiles, kustDirs, err := kustomize.ProcessKustomizationFile(files.FS(), relKustPath)
+		kustFiles, kustDirs, err := kustomize.ProcessKustomization(files.FS(), relKustPath)
 		if err != nil {
 			return "", fmt.Errorf("failed to process kustomization dependencies: %w", err)
 		}
 		for _, file := range kustFiles {
-			if err := files.copyFile(file, destDir); err != nil {
-				return "", fmt.Errorf("failed to add file %q: %w", file, err)
+			if err := files.copyFileAs(file.Path, file.PackagePath, destDir); err != nil {
+				return "", fmt.Errorf("failed to add file %q as %q: %w", file.Path, file.PackagePath, err)
 			}
 		}
 		for _, dir := range kustDirs {
-			if err := files.copyDir(dir, destDir); err != nil {
-				return "", fmt.Errorf("failed to add directory %q: %w", dir, err)
+			if err := files.copyDirAs(dir.Path, dir.PackagePath, destDir); err != nil {
+				return "", fmt.Errorf("failed to add directory %q as %q: %w", dir.Path, dir.PackagePath, err)
 			}
 		}
 	}
@@ -733,7 +733,7 @@ func processValueReference(
 	defer pkg.WithErrorLogging(refFiles.Close, "failed to close repository")
 
 	dst := filepath.Join(tempDir, ".refs", refName, refPath)
-	if err = refFiles.copyFileTo(refPath, dst); err != nil {
+	if err = refFiles.copyFileTo(refPath, dst, false); err != nil {
 		if !ignoreValuesFileCopyError(source, valueFile, err) {
 			return "", fmt.Errorf("failed to copy referenced value file: %q: %w", valueFile, err)
 		}

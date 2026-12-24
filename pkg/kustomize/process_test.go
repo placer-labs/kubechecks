@@ -328,3 +328,112 @@ func TestIsRemoteResource(t *testing.T) {
 		})
 	}
 }
+
+func symlinkFile(target string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
+}
+
+// A base reached through a directory symlink is read at the link's target, as
+// kustomize does, so its "../" paths are found next to the target; the
+// package, which keeps the linked content at the link's path, needs them next
+// to the link.
+func TestProcessKustomizationThroughDirSymlink(t *testing.T) {
+	sourceFS := fstest.MapFS{
+		"apps/foo/overlay/kustomization.yaml": {Data: []byte("resources:\n- ../base\n")},
+		"apps/foo/base":                       symlinkFile("../../shared/base"),
+		"shared/base/kustomization.yaml":      {Data: []byte("resources:\n- ../common\n- /top\npatches:\n- path: ../patch.yaml\n")},
+		"shared/common/kustomization.yaml":    {Data: []byte("resources:\n- cm.yaml\n")},
+		"shared/common/cm.yaml":               {Data: []byte("kind: ConfigMap\n")},
+		"shared/patch.yaml":                   {Data: []byte("kind: ConfigMap\n")},
+		"top/cm.yaml":                         {Data: []byte("kind: ConfigMap\n")},
+	}
+
+	files, dirs, err := ProcessKustomization(sourceFS, "apps/foo/overlay/kustomization.yaml")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []Dependency{
+		{Path: "apps/foo/overlay/kustomization.yaml", PackagePath: "apps/foo/overlay/kustomization.yaml"},
+		{Path: "shared/base/kustomization.yaml", PackagePath: "apps/foo/base/kustomization.yaml"},
+		{Path: "shared/patch.yaml", PackagePath: "apps/foo/patch.yaml"},
+		{Path: "shared/common/kustomization.yaml", PackagePath: "apps/foo/common/kustomization.yaml"},
+		{Path: "shared/common/cm.yaml", PackagePath: "apps/foo/common/cm.yaml"},
+	}, files)
+	assert.Equal(t, []Dependency{{Path: "top", PackagePath: "top"}}, dirs)
+
+	// the repository paths are what changed files are matched against, with
+	// the link, so that retargeting it is a change too
+	repoFiles, _, err := ProcessKustomizationFile(sourceFS, "apps/foo/overlay/kustomization.yaml")
+	require.NoError(t, err)
+	assert.Contains(t, repoFiles, "shared/common/cm.yaml")
+	assert.Contains(t, repoFiles, "apps/foo/base")
+}
+
+// A link this file system cannot resolve, such as one to an absolute path,
+// which os.DirFS still follows, is read as it is rather than failing the
+// whole kustomization.
+func TestProcessKustomizationUnresolvableSymlink(t *testing.T) {
+	elsewhere := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(elsewhere, "cm.yaml"), []byte("kind: ConfigMap\n"), 0o600))
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "app"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "app/kustomization.yaml"), []byte("resources:\n- base\n"), 0o600))
+	require.NoError(t, os.Symlink(elsewhere, filepath.Join(repo, "app/base")))
+
+	files, dirs, err := ProcessKustomizationFile(os.DirFS(repo), "app/kustomization.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"app/kustomization.yaml"}, files)
+	assert.Equal(t, []string{"app/base"}, dirs)
+}
+
+func TestResolveSymlinks(t *testing.T) {
+	sourceFS := fstest.MapFS{
+		"real/dir/file":  {Data: []byte("x")},
+		"link":           symlinkFile("real"),
+		"chain":          symlinkFile("link/dir"),
+		"a/b/up":         symlinkFile("../../real"),
+		"abs":            symlinkFile("/etc"),
+		"loop":           symlinkFile("loop2"),
+		"loop2":          symlinkFile("loop"),
+		"real/dir/inner": symlinkFile(".."),
+		"deep/x/real":    {Data: []byte("x")},
+		"sub":            symlinkFile("deep/x/dir"),
+		"deep/x/dir/a":   {Data: []byte("x")},
+		"dotdot":         symlinkFile("sub/../real"),
+		"up":             symlinkFile(".."),
+	}
+	for name, want := range map[string]string{
+		".":                   ".",
+		"real/dir":            "real/dir",
+		"link/dir":            "real/dir",
+		"chain":               "real/dir",
+		"a/b/up/dir":          "real/dir",
+		"real/dir/inner/dir":  "real/dir",
+		"link/dir/inner/dir/": "real/dir",
+		// ".." in a target follows the link before it, as EvalSymlinks does
+		"dotdot": "deep/x/real",
+	} {
+		got, _, err := resolveSymlinks(sourceFS, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, want, got, name)
+	}
+
+	_, _, err := resolveSymlinks(sourceFS, "abs")
+	require.ErrorContains(t, err, "absolute")
+	_, _, err = resolveSymlinks(sourceFS, "loop")
+	require.ErrorContains(t, err, "too many links")
+	_, _, err = resolveSymlinks(sourceFS, "up/x")
+	require.ErrorIs(t, err, fs.ErrInvalid)
+	_, _, err = resolveSymlinks(sourceFS, "missing/dir")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// A kustomization that includes itself through a symlink is not followed
+// around the loop; kustomize reports the cycle when it builds.
+func TestProcessKustomizationSymlinkCycle(t *testing.T) {
+	sourceFS := fstest.MapFS{
+		"app/kustomization.yaml": {Data: []byte("resources:\n- self\n")},
+		"app/self":               symlinkFile("."),
+	}
+	files, _, err := ProcessKustomization(sourceFS, "app/kustomization.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, []Dependency{{Path: "app/kustomization.yaml", PackagePath: "app/kustomization.yaml"}}, files)
+}
