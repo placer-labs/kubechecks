@@ -100,6 +100,11 @@ func (r retryConfig) do(ctx context.Context, what string, idempotent bool, call 
 			}
 			wait = max(wait, asked)
 		}
+		// Sleeping past the deadline would only turn this error into a
+		// timeout.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait {
+			return err
+		}
 
 		log.Warn().Err(err).Int("attempt", attempt+1).Dur("wait", wait).Msgf("%s failed, retrying", what)
 

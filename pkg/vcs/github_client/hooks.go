@@ -146,7 +146,7 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 		return nilPr, errors.Wrap(err, "failed to get repo")
 	}
 
-	pullRequest, _, err := c.googleClient.PullRequests.Get(ctx, ownerName, repoName, int(prNumber))
+	pullRequest, err := c.getPullRequest(ctx, ownerName, repoName, int(prNumber))
 	if err != nil {
 		return nilPr, errors.Wrap(err, "failed to get pull request")
 	}

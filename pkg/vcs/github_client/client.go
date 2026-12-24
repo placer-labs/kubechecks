@@ -52,6 +52,10 @@ type Client struct {
 	statusRetry retryConfig
 	// statusTimeout overrides defaultStatusTimeout.
 	statusTimeout time.Duration
+	// readRetry does the same for reading a pull request.
+	readRetry retryConfig
+	// readTimeout overrides defaultReadTimeout.
+	readTimeout time.Duration
 
 	username, email string
 	// loginUnknown is set when the bot's login could not be looked up, so
@@ -355,7 +359,7 @@ func (c *Client) buildRepoFromComment(context context.Context, comment *github.I
 	prNumber := comment.GetIssue().GetNumber()
 
 	log.Info().Str("owner", owner).Str("repo", repoName).Int("number", prNumber).Msg("getting pr")
-	pr, _, err := c.googleClient.PullRequests.Get(context, owner, repoName, prNumber)
+	pr, err := c.getPullRequest(context, owner, repoName, prNumber)
 	if err != nil {
 		return nilPr, errors.Wrap(err, "failed to get pull request")
 	}
@@ -419,7 +423,7 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 	}
 
 	if len(allFiles) >= maxListedPullRequestFiles {
-		ghPR, _, err := c.googleClient.PullRequests.Get(ctx, pr.Owner, pr.Name, pr.CheckID)
+		ghPR, err := c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to get PR changed file count")
 		}
