@@ -26,7 +26,6 @@ import (
 	"github.com/zapier/kubechecks/pkg/helmchart"
 	"github.com/zapier/kubechecks/pkg/kustomize"
 	"github.com/zapier/kubechecks/pkg/vcs"
-	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
 
 type getRepo func(ctx context.Context, cloneURL string, branchName string) (*git.Repo, error)
@@ -98,10 +97,8 @@ func preprocessSources(app *v1alpha1.Application, pullRequest vcs.PullRequest) (
 			| repo1.git | new-feature | main      | repo2.git | main       | no change, ref source refers to a different repository unaffected by the pull request           |
 			| repo1.git | new-feature | main      | repo1.git | staging    | no change, ref source refers to a different branch than the pull request                        |
 		*/
-		if pkg.AreSameRepos(source.RepoURL, pullRequest.CloneURL) {
-			if source.TargetRevision == pullRequest.BaseRef {
-				source.TargetRevision = pullRequest.HeadRef
-			}
+		if pkg.AreSameRepos(source.RepoURL, pullRequest.CloneURL) && targetsBase(source.TargetRevision, pullRequest) {
+			source.TargetRevision = pullRequest.HeadRef
 		}
 
 		refSources = append(refSources, source)
@@ -383,7 +380,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 
 	{
 		repoTarget := source.TargetRevision
-		if pkg.AreSameRepos(source.RepoURL, pullRequest.CloneURL) && areSameTargetRef(source.TargetRevision, pullRequest.BaseRef) {
+		if pkg.AreSameRepos(source.RepoURL, pullRequest.CloneURL) && targetsBase(source.TargetRevision, pullRequest) {
 			repoTarget = pullRequest.HeadRef
 		}
 
@@ -537,111 +534,12 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	return response.Manifests, nil
 }
 
-// copyDir copies src into dst, overwriting files and copying the content of
-// symlinked files. os.CopyFS does neither: it fails with fs.ErrExist on files
-// that are already there (processLocalHelmDependency copies charts into an
-// already copied app dir) and recreates symlinks, which would dangle once a
-// link pointing outside the app dir is packaged.
-func copyDir(fs filesys.FileSystem, src, dst string) error {
-
-	if !fs.Exists(dst) {
-		// First create the destination root directory
-		if err := os.MkdirAll(dst, 0o700); err != nil {
-			return fmt.Errorf("failed to create directory %s: %w", dst, err)
-		}
-	}
-
-	return filepath.Walk(src, func(srcPath string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Skip root directory creation (already handled above)
-		if srcPath == src {
-			return nil
-		}
-
-		// Get relative path from source root
-		relPath, err := filepath.Rel(src, srcPath)
-		if err != nil {
-			return fmt.Errorf("failed to get relative path for %s: %w", srcPath, err)
-		}
-
-		dstPath := filepath.Join(dst, relPath)
-
-		// Handle directories
-		if info.IsDir() {
-			if err := os.MkdirAll(dstPath, 0o700); err != nil {
-				return fmt.Errorf("failed to create directory %s: %w", dstPath, err)
-			}
-			return nil
-		}
-
-		// Handle regular files
-		return copyFile(srcPath, dstPath)
-	})
-}
-
-func copyFile(srcpath, dstpath string) error {
-	dstdir := filepath.Dir(dstpath)
-	if err := os.MkdirAll(dstdir, 0o700); err != nil {
-		return fmt.Errorf("failed to make directories: %w", err)
-	}
-
-	r, err := os.Open(srcpath)
-	if err != nil {
-		return err
-	}
-	defer pkg.WithErrorLogging(r.Close, "failed to close file")
-
-	w, err := os.Create(dstpath)
-	if err != nil {
-		return err
-	}
-
-	defer func() {
-		// Report the error, if any, from Close, but do so
-		// only if there isn't already an outgoing error.
-		if c := w.Close(); err == nil {
-			err = c
-		}
-	}()
-
-	_, err = io.Copy(w, r)
-	return err
-}
-
-// processLocalHelmDependency handles copying local helm dependencies to the temp directory
-func processLocalHelmDependency(
-	srcAppPath string,
-	destAppDir string,
-	dependencyPath string,
-) error {
-	// Remove the file:// prefix if present
-	cleanPath := strings.TrimPrefix(dependencyPath, "file://")
-
-	// Resolve the absolute path of the dependency
-	absDepPath := filepath.Join(srcAppPath, cleanPath)
-
-	// Create the destination path in the temp directory
-	destDepPath := filepath.Join(destAppDir, cleanPath)
-
-	// Create the charts directory if it doesn't exist
-	if err := os.MkdirAll(destDepPath, os.ModePerm); err != nil {
-		return fmt.Errorf("failed to create charts directory %s: %w", destDepPath, err)
-	}
-
-	// Copy the entire dependency directory
-	log.Debug().Caller().Msgf("copying helm dependency from %s to %s", absDepPath, destDepPath)
-	if err := copyDir(filesys.MakeFsOnDisk(), absDepPath, destDepPath); err != nil {
-		return fmt.Errorf("failed to copy helm dependency from %s to %s: %w", absDepPath, destDepPath, err)
-	}
-
-	return nil
-}
-
 // packageApp packages an Argo CD application source and its dependencies into a temporary directory.
 // It copies the source files and processes both Kustomize and Helm dependencies.
+//
+// Files are read through repoFiles, so paths may use "../" within the
+// repository, as Argo CD allows, and symlinks are followed only to targets
+// inside it.
 func packageApp(
 	ctx context.Context,
 	source v1alpha1.ApplicationSource,
@@ -649,6 +547,17 @@ func packageApp(
 	repo *git.Repo,
 	getRepo getRepo,
 ) (string, error) {
+	appPath, err := repoPath(source.Path)
+	if err != nil {
+		return "", fmt.Errorf("invalid source path: %w", err)
+	}
+
+	files, err := openRepoFiles(repo.Directory)
+	if err != nil {
+		return "", err
+	}
+	defer pkg.WithErrorLogging(files.Close, "failed to close repository")
+
 	destDir, err := os.MkdirTemp("", "package-*")
 	if err != nil {
 		return "", fmt.Errorf("failed to make temp dir: %w", err)
@@ -660,29 +569,26 @@ func packageApp(
 		}
 	}()
 
-	fsIface := filesys.MakeFsOnDisk()
-
-	destAppDir := filepath.Join(destDir, source.Path)
-	srcAppPath := filepath.Join(repo.Directory, source.Path)
-	sourceFS := os.DirFS(repo.Directory)
-
 	// First copy the entire source directory
-	if err := copyDir(fsIface, srcAppPath, destAppDir); err != nil {
+	if err := files.copyDir(appPath, destDir); err != nil {
 		return "", fmt.Errorf("failed to copy base directory: %w", err)
 	}
 
 	// Process kustomization dependencies
-	relKustPath := filepath.Join(source.Path, "kustomization.yaml")
-	absKustPath := filepath.Join(destDir, relKustPath)
-	if fsIface.Exists(absKustPath) {
-		files, _, err := kustomize.ProcessKustomizationFile(sourceFS, relKustPath)
+	relKustPath := filepath.Join(appPath, "kustomization.yaml")
+	if _, err := os.Stat(filepath.Join(destDir, relKustPath)); err == nil {
+		kustFiles, kustDirs, err := kustomize.ProcessKustomizationFile(files.FS(), relKustPath)
 		if err != nil {
 			return "", fmt.Errorf("failed to process kustomization dependencies: %w", err)
 		}
-		for _, file := range files {
-			err := addFile(repo.Directory, destDir, file)
-			if err != nil {
-				return "", fmt.Errorf("failed to add file: %w", err)
+		for _, file := range kustFiles {
+			if err := files.copyFile(file, destDir); err != nil {
+				return "", fmt.Errorf("failed to add file %q: %w", file, err)
+			}
+		}
+		for _, dir := range kustDirs {
+			if err := files.copyDir(dir, destDir); err != nil {
+				return "", fmt.Errorf("failed to add directory %q: %w", dir, err)
 			}
 		}
 	}
@@ -690,7 +596,7 @@ func packageApp(
 	// Process helm dependencies
 	if source.Helm != nil {
 		// Handle local helm dependencies from Chart.yaml
-		chartPath := filepath.Join(srcAppPath, "Chart.yaml")
+		chartPath := filepath.Join(destDir, appPath, "Chart.yaml")
 		if _, err := os.Stat(chartPath); err == nil {
 			log.Debug().Caller().Str("chartPath", chartPath).Msg("processing helm dependencies")
 			deps, err := helmchart.ParseDependencies(chartPath)
@@ -699,9 +605,9 @@ func packageApp(
 			}
 
 			for _, dep := range deps {
-				if strings.HasPrefix(dep.Repository, "file://") {
+				if depPath, ok := strings.CutPrefix(dep.Repository, "file://"); ok {
 					log.Debug().Caller().Str("chartPath", chartPath).Msgf("processing local helm dependency %s", dep.Repository)
-					if err := processLocalHelmDependency(srcAppPath, destAppDir, dep.Repository); err != nil {
+					if err := files.copyDir(filepath.Join(appPath, depPath), destDir); err != nil {
 						return "", fmt.Errorf("failed to process local helm dependency %s: %w", dep.Name, err)
 					}
 				}
@@ -712,9 +618,10 @@ func packageApp(
 		for _, ref := range refs {
 			refsByName[ref.Ref] = ref
 		}
+		destAppDir := filepath.Join(destDir, appPath)
 
 		for index, valueFile := range source.Helm.ValueFiles {
-			if strings.HasPrefix(valueFile, "$") {
+			if isRefPath(valueFile, refsByName) {
 				relPath, err := processValueReference(ctx, source, valueFile, refsByName, repo, getRepo, destDir, destAppDir)
 				if err != nil {
 					return "", err
@@ -724,38 +631,66 @@ func packageApp(
 				continue
 			}
 
-			if strings.Contains(valueFile, "://") {
+			// URLs and env variables are resolved by the repo-server; a file
+			// named with variables inside the app directory is copied with it
+			if strings.Contains(valueFile, "://") || strings.HasPrefix(valueFile, "$") {
 				continue
 			}
 
 			if containsGlob(valueFile) {
-				if err := copyGlobValueFiles(repo.Directory, destDir, srcAppPath, destAppDir, source, valueFile); err != nil {
+				if err := copyGlobValueFiles(files, destDir, appPath, source, valueFile); err != nil {
 					return "", err
 				}
 				continue
 			}
 
-			relPath, err := filepath.Rel(source.Path, valueFile)
-			if err != nil {
-				return "", fmt.Errorf("failed to calculate relative path: %w", err)
-			}
-
-			if !strings.HasPrefix(relPath, "../") {
-				continue // this values file is already copied
-			}
-
-			src := filepath.Join(srcAppPath, valueFile)
-			dst := filepath.Join(destAppDir, valueFile)
-			if err = copyFile(src, dst); err != nil {
+			if err := copyHelmFile(files, destDir, appPath, valueFile); err != nil {
 				if !ignoreValuesFileCopyError(source, valueFile, err) {
 					return "", fmt.Errorf("failed to copy file: %q: %w", valueFile, err)
 				}
+			}
+		}
+
+		for index, param := range source.Helm.FileParameters {
+			if isRefPath(param.Path, refsByName) {
+				relPath, err := processValueReference(ctx, source, param.Path, refsByName, repo, getRepo, destDir, destAppDir)
+				if err != nil {
+					return "", err
+				}
+				source.Helm.FileParameters[index].Path = relPath
+				continue
+			}
+			// resolved by the repo-server, as for value files
+			if strings.Contains(param.Path, "://") || strings.Contains(param.Path, "$") {
+				continue
+			}
+			if err := copyHelmFile(files, destDir, appPath, param.Path); err != nil {
+				return "", fmt.Errorf("failed to copy file parameter %q: %w", param.Name, err)
 			}
 		}
 	}
 
 	packaged = true
 	return destDir, nil
+}
+
+// copyHelmFile copies a value file or file parameter into the package when it
+// is outside the app directory, which is already copied. Argo CD resolves
+// relative paths against the app directory, and absolute ones against the
+// repository root.
+func copyHelmFile(files *repoFiles, destDir, appPath, file string) error {
+	rel := file
+	if !filepath.IsAbs(filepath.FromSlash(file)) {
+		rel = filepath.Join(appPath, file)
+	}
+	rel, err := repoPath(rel)
+	if err != nil {
+		return err
+	}
+	if inApp, err := filepath.Rel(appPath, rel); err == nil && filepath.IsLocal(inApp) {
+		return nil // already copied with the app directory
+	}
+	return files.copyFile(rel, destDir)
 }
 
 // processValueReference processes a Helm value file reference that starts with '$' and points to another source.
@@ -787,9 +722,18 @@ func processValueReference(
 		}
 	}
 
-	src := filepath.Join(refRepo.Directory, refPath)
+	refPath, err = repoPath(refPath)
+	if err != nil {
+		return "", fmt.Errorf("invalid referenced file %q: %w", valueFile, err)
+	}
+	refFiles, err := openRepoFiles(refRepo.Directory)
+	if err != nil {
+		return "", err
+	}
+	defer pkg.WithErrorLogging(refFiles.Close, "failed to close repository")
+
 	dst := filepath.Join(tempDir, ".refs", refName, refPath)
-	if err = copyFile(src, dst); err != nil {
+	if err = refFiles.copyFileTo(refPath, dst); err != nil {
 		if !ignoreValuesFileCopyError(source, valueFile, err) {
 			return "", fmt.Errorf("failed to copy referenced value file: %q: %w", valueFile, err)
 		}
@@ -815,6 +759,17 @@ func ignoreValuesFileCopyError(source v1alpha1.ApplicationSource, valueFile stri
 
 var valueRef = regexp.MustCompile(`^\$([^/]+)/(.*)$`)
 var ErrInvalidSourceRef = errors.New("invalid value ref")
+
+// isRefPath reports whether file is a "$ref/path" naming one of refs. Argo CD
+// treats any other "$" in a path as an env variable.
+func isRefPath(file string, refs map[string]v1alpha1.ApplicationSource) bool {
+	name, _, err := splitRefFromPath(file)
+	if err != nil {
+		return false
+	}
+	_, ok := refs[name]
+	return ok
+}
 
 func splitRefFromPath(file string) (string, string, error) {
 	match := valueRef.FindStringSubmatch(file)
@@ -853,6 +808,17 @@ func sendFile(ctx context.Context, file *os.File, send func(chunk []byte) error)
 	return nil
 }
 
-func areSameTargetRef(ref1, ref2 string) bool {
-	return ref1 == ref2
+// targetsBase reports whether revision, a source's target revision in the
+// pull request's repository, is the pull request's base: the base branch
+// itself, or HEAD (or no revision, which Argo CD reads as HEAD) when the base
+// is the repository's default branch. When the default branch is unknown,
+// HEAD is not assumed to be the base.
+func targetsBase(revision string, pr vcs.PullRequest) bool {
+	if revision == pr.BaseRef {
+		return true
+	}
+	if revision == "" || revision == "HEAD" {
+		return pr.DefaultBranch != "" && pr.BaseRef == pr.DefaultBranch
+	}
+	return false
 }

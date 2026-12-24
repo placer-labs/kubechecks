@@ -7,6 +7,7 @@ import (
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPathsAreJoinedProperly(t *testing.T) {
@@ -50,8 +51,14 @@ func TestShouldInclude(t *testing.T) {
 	testcases := []struct {
 		vcsMergeTarget  string
 		argocdAppBranch string
+		defaultBranch   string
 		expected        bool
 	}{
+		{argocdAppBranch: "HEAD", vcsMergeTarget: "main", defaultBranch: "main", expected: true},
+		{argocdAppBranch: "HEAD", vcsMergeTarget: "master", defaultBranch: "main", expected: false},
+		{argocdAppBranch: "HEAD", vcsMergeTarget: "develop", defaultBranch: "develop", expected: true},
+		{argocdAppBranch: "HEAD", vcsMergeTarget: "trunk", defaultBranch: "trunk", expected: true},
+		{argocdAppBranch: "HEAD", vcsMergeTarget: "main", defaultBranch: "develop", expected: false},
 		{
 			vcsMergeTarget:  "some-branch",
 			argocdAppBranch: "some-branch",
@@ -92,7 +99,7 @@ func TestShouldInclude(t *testing.T) {
 						TargetRevision: tc.argocdAppBranch,
 					},
 				},
-			}, tc.vcsMergeTarget)
+			}, tc.vcsMergeTarget, tc.defaultBranch)
 			assert.Equal(t, tc.expected, actual)
 		})
 	}
@@ -188,7 +195,7 @@ func TestFindAppsBasedOnChangeList_RootPath(t *testing.T) {
 		"apps/production/app1.yaml",
 	}
 
-	apps := d.FindAppsBasedOnChangeList(changeList, "")
+	apps := d.FindAppsBasedOnChangeList(changeList, "", "")
 	assert.Len(t, apps, 1)
 	assert.Equal(t, "example-application-production", apps[0].Name)
 }
@@ -235,4 +242,30 @@ func TestHelmFilePaths(t *testing.T) {
 func TestRemoveFirstKeepsLaterDuplicates(t *testing.T) {
 	assert.Equal(t, []string{"b", "a"}, removeFirst([]string{"a", "b", "a"}, "a"))
 	assert.Equal(t, []string{"x"}, removeFirst([]string{"x"}, "missing"))
+}
+
+// Removing a multi-source app forgets every source's paths and files.
+func TestRemoveAppAllSources(t *testing.T) {
+	app := v1alpha1.Application{
+		Name: "multi",
+		Spec: v1alpha1.ApplicationSpec{Sources: v1alpha1.ApplicationSources{
+			{RepoURL: "https://example.com/r", Path: "one", Helm: &v1alpha1.ApplicationSourceHelm{ValueFiles: []string{"v1.yaml"}}},
+			{RepoURL: "https://example.com/r", Path: "two", Helm: &v1alpha1.ApplicationSourceHelm{
+				ValueFiles:     []string{"v2.yaml"},
+				FileParameters: []v1alpha1.HelmFileParameter{{Name: "p", Path: "f.txt"}},
+			}},
+		}},
+	}
+	d := NewAppDirectory()
+	d.AddApp(app)
+	require.NotEmpty(t, d.appDirs["two"])
+
+	d.RemoveApp(app)
+	for path, apps := range d.appDirs {
+		assert.NotContains(t, apps, "multi", "dir %s", path)
+	}
+	for path, apps := range d.appFiles {
+		assert.NotContains(t, apps, "multi", "file %s", path)
+	}
+	assert.Empty(t, d.FindAppsBasedOnChangeList([]string{"two/x.yaml", "two/f.txt"}, "", ""))
 }

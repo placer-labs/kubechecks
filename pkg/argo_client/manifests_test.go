@@ -13,7 +13,6 @@ import (
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zapier/kubechecks/pkg"
@@ -114,18 +113,27 @@ func TestIsExternalHelmChart(t *testing.T) {
 	}
 }
 
-func TestAreSameTargetRef(t *testing.T) {
+func TestTargetsBase(t *testing.T) {
+	onDefault := vcs.PullRequest{BaseRef: "main", HeadRef: "feature", DefaultBranch: "main"}
+	onRelease := vcs.PullRequest{BaseRef: "release", HeadRef: "feature", DefaultBranch: "main"}
+	unknownDefault := vcs.PullRequest{BaseRef: "main", HeadRef: "feature"}
 	testcases := map[string]struct {
-		ref1, ref2 string
-		expected   bool
+		revision string
+		pr       vcs.PullRequest
+		expected bool
 	}{
-		"same":      {"one", "one", true},
-		"different": {"one", "two", false},
+		"base branch":                {"main", onDefault, true},
+		"other branch":               {"staging", onDefault, false},
+		"HEAD, base is default":      {"HEAD", onDefault, true},
+		"empty, base is default":     {"", onDefault, true},
+		"HEAD, base is not default":  {"HEAD", onRelease, false},
+		"empty, base is not default": {"", onRelease, false},
+		"HEAD, default unknown":      {"HEAD", unknownDefault, false},
+		"release branch":             {"release", onRelease, true},
 	}
 	for name, tc := range testcases {
 		t.Run(name, func(t *testing.T) {
-			actual := areSameTargetRef(tc.ref1, tc.ref2)
-			assert.Equal(t, tc.expected, actual)
+			assert.Equal(t, tc.expected, targetsBase(tc.revision, tc.pr))
 		})
 	}
 }
@@ -247,23 +255,45 @@ func TestPreprocessSources(t *testing.T) {
 		require.Len(t, refs, 1)
 		assert.Equal(t, "staging", refs[0].TargetRevision)
 	})
+
+	// An external chart with values from the pull request's repository at
+	// HEAD shows the pull request's values.
+	for _, revision := range []string{"HEAD", ""} {
+		t.Run("ref at "+revision+" on the default branch", func(t *testing.T) {
+			app := &v1alpha1.Application{
+				Spec: v1alpha1.ApplicationSpec{
+					Sources: []v1alpha1.ApplicationSource{
+						{RepoURL: "https://charts.example.com", Chart: "app", TargetRevision: "1.0.0"},
+						{Ref: "values", RepoURL: "https://github.com/argoproj/argo-cd.git", TargetRevision: revision},
+					},
+				},
+			}
+			pr := vcs.PullRequest{
+				CloneURL:      "git@github.com:argoproj/argo-cd.git",
+				BaseRef:       "main",
+				HeadRef:       "feature",
+				DefaultBranch: "main",
+			}
+
+			_, refs := preprocessSources(app, pr)
+			require.Len(t, refs, 1)
+			assert.Equal(t, "feature", refs[0].TargetRevision)
+		})
+	}
 }
 
-func TestCopyFile(t *testing.T) {
-	t.Run("simple", func(t *testing.T) {
-		tempSourcePath := filepath.Join(t.TempDir(), "tempsrc1.txt")
-		err := os.WriteFile(tempSourcePath, []byte("hello world"), 0o600)
-		require.NoError(t, err)
+func TestRepoFilesCopyFile(t *testing.T) {
+	repoDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "tempsrc1.txt"), []byte("hello world"), 0o600))
+	files, err := openRepoFiles(repoDir)
+	require.NoError(t, err)
+	defer func() { _ = files.Close() }()
 
-		tempDestinationPath := filepath.Join(t.TempDir(), "subdir", "tempdest1.txt")
-		err = copyFile(tempSourcePath, tempDestinationPath)
-		require.NoError(t, err)
-
-		data, err := os.ReadFile(tempDestinationPath)
-		require.NoError(t, err)
-
-		assert.Equal(t, []byte("hello world"), data)
-	})
+	dest := t.TempDir()
+	require.NoError(t, files.copyFileTo("tempsrc1.txt", filepath.Join(dest, "subdir", "tempdest1.txt")))
+	data, err := os.ReadFile(filepath.Join(dest, "subdir", "tempdest1.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, []byte("hello world"), data)
 }
 
 type repoTarget struct {
@@ -878,126 +908,6 @@ dependencies:
 	}
 }
 
-func TestProcessLocalHelmDependency(t *testing.T) {
-	// Create a temporary directory for test files
-	sourceTempDir := t.TempDir()
-
-	// Create a source application directory structure
-	srcAppPath := filepath.Join(sourceTempDir, "src-app")
-	err := os.MkdirAll(srcAppPath, 0755)
-	require.NoError(t, err)
-
-	destTempDir := t.TempDir()
-	// Create a destination application directory
-	destAppDir := filepath.Join(destTempDir, "dest-app")
-	err = os.MkdirAll(destAppDir, 0755)
-	require.NoError(t, err)
-
-	// Create a local dependency directory with some files
-	depPath := filepath.Join(srcAppPath, "../charts/dependency")
-	log.Info().Msgf("dependency path: %s", depPath)
-	err = os.MkdirAll(depPath, 0755)
-	require.NoError(t, err)
-
-	// Create some files in the dependency directory
-	files := map[string]string{
-		"Chart.yaml": `apiVersion: v2
-name: dependency
-version: 1.0.0`,
-		"values.yaml": `replicaCount: 1
-image:
-  repository: nginx
-  tag: latest`,
-		"templates/deployment.yaml": `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: dependency
-spec:
-  replicas: {{ .Values.replicaCount }}
-  selector:
-    matchLabels:
-      app: dependency
-  template:
-    metadata:
-      labels:
-        app: dependency
-    spec:
-      containers:
-      - name: dependency
-        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"`,
-	}
-
-	for file, content := range files {
-		filePath := filepath.Join(depPath, file)
-		err = os.MkdirAll(filepath.Dir(filePath), 0755)
-		require.NoError(t, err)
-		err = os.WriteFile(filePath, []byte(content), 0644)
-		require.NoError(t, err)
-	}
-
-	testCases := map[string]struct {
-		srcAppPath     string
-		destAppDir     string
-		dependencyPath string
-		expectError    bool
-		expectedFiles  []string
-	}{
-		"valid local dependency with file:// prefix": {
-			srcAppPath:     srcAppPath,
-			destAppDir:     destAppDir,
-			dependencyPath: "file://../charts/dependency",
-			expectError:    false,
-			expectedFiles: []string{
-				"../charts/dependency/Chart.yaml",
-				"../charts/dependency/values.yaml",
-				"../charts/dependency/templates/deployment.yaml",
-			},
-		},
-		"non-existent dependency": {
-			srcAppPath:     srcAppPath,
-			destAppDir:     destAppDir,
-			dependencyPath: "../non-existent",
-			expectError:    true,
-			expectedFiles:  []string{},
-		},
-	}
-
-	for name, tc := range testCases {
-		t.Run(name, func(t *testing.T) {
-			// Clear the destination directory for each test case
-			err = os.RemoveAll(destAppDir)
-			require.NoError(t, err)
-			err = os.MkdirAll(destAppDir, 0755)
-			require.NoError(t, err)
-
-			// Call the function
-			err := processLocalHelmDependency(tc.srcAppPath, tc.destAppDir, tc.dependencyPath)
-
-			// Check error
-			if tc.expectError {
-				assert.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			// Check that the expected files were copied
-			for _, expectedFile := range tc.expectedFiles {
-				filePath := filepath.Join(tc.destAppDir, expectedFile)
-				_, err := os.Stat(filePath)
-				require.NoError(t, err, "Expected file %s to exist", expectedFile)
-			}
-
-			// Verify the content of the copied files
-			for file, content := range files {
-				expectedPath := filepath.Join(tc.destAppDir, "../charts/dependency", file)
-				actualContent, err := os.ReadFile(expectedPath)
-				require.NoError(t, err)
-				assert.Equal(t, content, string(actualContent), "Content of %s does not match", file)
-			}
-		})
-	}
-}
-
 // TestSourcesToRender_RenderingDoesNotMutateApp renders the same Application
 // twice, as two checks of the same app would. packageApp rewrites $ref value
 // files in place, so without a copy the first render corrupted the
@@ -1063,13 +973,4 @@ func TestSourcesToRender_RenderingDoesNotMutateApp(t *testing.T) {
 	}
 
 	assert.Equal(t, valueFiles, app.Spec.Sources[0].Helm.ValueFiles, "the original Application must not change")
-}
-
-// A value file pointing at a ref the app doesn't define is an error, not an
-// empty value file path.
-func TestProcessValueReferenceMissingRef(t *testing.T) {
-	path, err := processValueReference(t.Context(), v1alpha1.ApplicationSource{}, "$values/prod.yaml",
-		map[string]v1alpha1.ApplicationSource{"other": {}}, &git.Repo{}, nil, t.TempDir(), t.TempDir())
-	require.ErrorContains(t, err, `missing ref "values"`)
-	assert.Empty(t, path)
 }

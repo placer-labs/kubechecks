@@ -26,19 +26,44 @@ jobs:
       pull-requests: write
 
     steps:
-      # The packages pr_build pushed: ghcr.io/<owner>/kubechecks:<tag> and
-      # oci://ghcr.io/<owner>/charts/kubechecks:<tag>. Octokit URL-encodes the
-      # slash in charts/kubechecks.
+      # Logged so a run shows how many versions the deletes removed.
+      - name: Count image versions before
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: gh api "orgs/$OWNER/packages/container/kubechecks" --jq .version_count
+
+      # The packages pr_build pushed: ghcr.io/<owner>/kubechecks:<tag>, a
+      # multi-arch image, and oci://ghcr.io/<owner>/charts/kubechecks:<tag>.
+      #
+      # ghcr-cleanup-action deletes the image index and its platform manifests
+      # and attestations, which a plain version delete leaves behind. It is
+      # given one exact tag, so it does nothing else: delete-untagged only
+      # defaults on when no delete option is set, a child another image still
+      # references is kept, and if another tag shares the image only this tag
+      # is unlinked. Deleting needs the repository to have the Admin role
+      # under the package's Manage Actions access.
       - name: Delete the temporary image
         id: image
         continue-on-error: true
-        uses: bots-house/ghcr-delete-image-action@3827559c68cb4dcdf54d813ea9853be6d468d3a4 # v1.1.0
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           owner: ${{ github.repository_owner }}
-          name: kubechecks
-          token: ${{ secrets.GITHUB_TOKEN }}
-          tag: ${{ env.FS_TAG }}
+          package: kubechecks
+          delete-tags: ${{ env.FS_TAG }}
 
+      - name: Count image versions after
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: gh api "orgs/$OWNER/packages/container/kubechecks" --jq .version_count
+
+      # A chart is a single manifest with nothing hanging off it, so a plain
+      # version delete is enough. This also needs the Admin role, on the
+      # charts/kubechecks package.
       - name: Delete the temporary chart
         id: chart
         continue-on-error: true
@@ -49,8 +74,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ env.FS_TAG }}
 
-      - uses: mshick/add-pr-comment@b8f338c590a895d50bcbfa6c5859251edc8952fc # v2.8.2
+      - uses: mshick/add-pr-comment@ec328af66588ab8f77cdeb2c264f14aba45bbf59 # v3.12.0
         if: steps.image.outcome == 'success' && steps.chart.outcome == 'success'
         with:
+          message-id: temp-cleanup
           message: |
             Temporary image and chart deleted.

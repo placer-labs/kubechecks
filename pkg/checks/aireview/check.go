@@ -180,8 +180,8 @@ func (c *Checker) Check(ctx context.Context, request checks.Request) (retResult 
 	// Add suggestion tool — collects suggestions to post as review comments after the review
 	log.Debug().Caller().Str("app", request.AppName).Msg("AI review: past chart tools")
 	suggestionCollector := aireview.NewSuggestionCollector()
-	if len(request.ChangedFiles) > 0 {
-		reviewTools = append(reviewTools, tools.PostSuggestionTool(suggestionCollector, request.ChangedFiles))
+	if files := suggestableFiles(request); len(files) > 0 {
+		reviewTools = append(reviewTools, tools.PostSuggestionTool(suggestionCollector, files))
 	}
 
 	// Add recommendation tool — collects structured recommendations (worst-wins)
@@ -476,6 +476,27 @@ func inlineContext(renderedDiff string, yamlManifests []string) (string, string)
 		diff = "Only CRDs or Secrets changed; their diff is left out."
 	}
 	return diff, strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
+}
+
+// suggestableFiles are the changed files present in the checkout: a review
+// comment on a deleted file, or on the old name of a renamed one, is refused,
+// and with it the whole review.
+func suggestableFiles(request checks.Request) []string {
+	if request.Repo == nil {
+		return request.ChangedFiles
+	}
+	root, err := os.OpenRoot(request.Repo.Directory)
+	if err != nil {
+		return request.ChangedFiles
+	}
+	defer func() { _ = root.Close() }()
+	var files []string
+	for _, f := range request.ChangedFiles {
+		if info, err := root.Stat(filepath.Clean(f)); err == nil && info.Mode().IsRegular() {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 // readInRepo reads a file by its path in the repo. It refuses paths that

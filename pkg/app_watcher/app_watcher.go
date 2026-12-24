@@ -3,8 +3,8 @@ package app_watcher
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
-	"strings"
 	"time"
 
 	appv1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -88,8 +88,10 @@ func (ctrl *ApplicationWatcher) onApplicationUpdated(old, new any) {
 
 	key := objectKey(new, "appwatcher", "updated")
 
-	// We want to update when any of Source or Sources parameters has changed
-	if !reflect.DeepEqual(oldApp.Spec.Source, newApp.Spec.Source) || !reflect.DeepEqual(oldApp.Spec.Sources, newApp.Spec.Sources) {
+	// Checks read the cached Application's whole spec (destination, project,
+	// sync policy, ...) and its labels and annotations. Status is left out:
+	// it changes on every reconcile.
+	if objectChanged(&oldApp.ObjectMeta, &newApp.ObjectMeta, oldApp.Spec, newApp.Spec) {
 		log.Info().Str("key", key).Msg("appwatcher: onApplicationUpdated")
 		ctrl.vcsToArgoMap.UpdateApp(old.(*appv1alpha1.Application), new.(*appv1alpha1.Application))
 	}
@@ -137,27 +139,31 @@ func (ctrl *ApplicationWatcher) newApplicationInformerAndLister(refreshTimeout t
 	return informer, applisters.NewApplicationLister(informer.GetIndexer())
 }
 
+// objectChanged reports whether the spec, labels or annotations differ.
+func objectChanged(oldMeta, newMeta *metav1.ObjectMeta, oldSpec, newSpec any) bool {
+	return !reflect.DeepEqual(oldSpec, newSpec) ||
+		!maps.Equal(oldMeta.Labels, newMeta.Labels) ||
+		!maps.Equal(oldMeta.Annotations, newMeta.Annotations)
+}
+
+// canProcessApp returns obj as an Application, and whether it has a source
+// repository to track. Any repository host counts, as when the apps are
+// first loaded: the VCS can be self-hosted.
 func canProcessApp(obj any) (*appv1alpha1.Application, bool) {
 	app, ok := obj.(*appv1alpha1.Application)
 	if !ok {
 		return nil, false
 	}
 
-	if src := app.Spec.Source; src != nil {
-		if isGitRepo(src.RepoURL) {
-			return app, true
-		}
+	if src := app.Spec.Source; src != nil && src.RepoURL != "" {
+		return app, true
 	}
 
 	for _, src := range app.Spec.Sources {
-		if isGitRepo(src.RepoURL) {
+		if src.RepoURL != "" {
 			return app, true
 		}
 	}
 
 	return app, false
-}
-
-func isGitRepo(url string) bool {
-	return strings.Contains(url, "gitlab.com") || strings.Contains(url, "github.com")
 }

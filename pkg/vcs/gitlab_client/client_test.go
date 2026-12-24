@@ -720,3 +720,75 @@ func TestParseHook_FilterLabel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, vcs.TriggerOpened, pr.Trigger)
 }
+
+// A renamed file is reported under both names, so the app that lost it is
+// checked too.
+func TestClient_GetPullRequestFiles_Renames(t *testing.T) {
+	mockMR := new(MockMergeRequestsService)
+	mockMR.On("ListMergeRequestDiffs", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		[]*gitlab.MergeRequestDiff{
+			{OldPath: "apps/a/values.yaml", NewPath: "apps/b/values.yaml", RenamedFile: true},
+			{OldPath: "apps/c/x.yaml", NewPath: "apps/c/x.yaml"},
+			{OldPath: "apps/c/x.yaml", NewPath: "apps/d/x.yaml", RenamedFile: true},
+			{OldPath: "apps/e/gone.yaml", NewPath: "apps/e/gone.yaml", DeletedFile: true},
+		},
+		&gitlab.Response{}, nil,
+	)
+	c := &Client{c: &GLClient{MergeRequests: mockMR}}
+
+	files, err := c.GetPullRequestFiles(context.Background(), vcs.PullRequest{FullName: "test/repo", CheckID: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"apps/b/values.yaml", "apps/a/values.yaml", "apps/c/x.yaml", "apps/d/x.yaml", "apps/e/gone.yaml"}, files)
+}
+
+func noteEvent(note, state string) string {
+	return fmt.Sprintf(`{"object_kind":"note","event_type":"note",
+		"project":{"id":1,"name":"repo","path_with_namespace":"group/repo","git_http_url":"https://gitlab.com/group/repo.git","default_branch":"main"},
+		"object_attributes":{"note":%q,"noteable_type":"MergeRequest","action":"create"},
+		"merge_request":{"iid":12,"state":%q,"source_branch":"patch-1","target_branch":"main","source_project_id":1,"target_project_id":1,"last_commit":{"id":"sha"}}}`, note, state)
+}
+
+// The replan comment is matched as on GitHub: case-insensitively and
+// ignoring surrounding space, on open merge requests only.
+func TestParseHook_ReplanComment(t *testing.T) {
+	c := &Client{cfg: config.ServerConfig{ReplanCommentMessage: "Kubechecks Again"}}
+	for name, tc := range map[string]struct {
+		note, state string
+		handled     bool
+	}{
+		"exact":          {"Kubechecks Again", "opened", true},
+		"other case":     {"kubechecks again", "opened", true},
+		"surrounding ws": {"  kubechecks again\n", "opened", true},
+		"other text":     {"kubechecks again please", "opened", false},
+		"closed":         {"kubechecks again", "closed", false},
+		"merged":         {"kubechecks again", "merged", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pr, err := parseGitlabHook(t, c, "Note Hook", noteEvent(tc.note, tc.state))
+			if !tc.handled {
+				require.ErrorIs(t, err, vcs.ErrInvalidType)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 12, pr.CheckID)
+		})
+	}
+}
+
+// The hook is found on any page of the project's hooks.
+func TestClient_GetHookByUrl_Paginated(t *testing.T) {
+	projects := new(gitlabMocks.MockProjectsServices)
+	projects.On("ListProjectHooks", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		[]*gitlab.ProjectHook{{URL: "https://other.local"}},
+		&gitlab.Response{Response: &http.Response{StatusCode: http.StatusOK}, NextPage: 2}, nil,
+	).Once()
+	projects.On("ListProjectHooks", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		[]*gitlab.ProjectHook{{URL: "https://kubechecks.local", MergeRequestsEvents: true}},
+		&gitlab.Response{Response: &http.Response{StatusCode: http.StatusOK}}, nil,
+	).Once()
+	c := &Client{c: &GLClient{Projects: projects}}
+
+	hook, err := c.GetHookByUrl(context.Background(), "https://gitlab.com/group/repo.git", "https://kubechecks.local")
+	require.NoError(t, err)
+	assert.Equal(t, "https://kubechecks.local", hook.Url)
+}
