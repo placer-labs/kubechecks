@@ -31,21 +31,17 @@ func (c *Client) ListOpenPullRequests(ctx context.Context, repo string) ([]vcs.P
 	return prs, nil
 }
 
-// GetCommitStatus returns the latest status this instance set on the pull
-// request's head commit. GitHub lists a commit's statuses newest first.
-func (c *Client) GetCommitStatus(ctx context.Context, pr vcs.PullRequest) (vcs.CheckStatus, error) {
+// HasCommitStatus reports whether this instance set a status on the pull
+// request's head commit.
+func (c *Client) HasCommitStatus(ctx context.Context, pr vcs.PullRequest) (bool, error) {
 	statusContext := vcs.StatusContext(pr.Config.Identifier)
 	for status, err := range c.googleClient.Repositories.ListStatusesIter(ctx, pr.Owner, pr.Name, pr.SHA, &github.ListOptions{PerPage: 100}) {
 		if err != nil {
-			return vcs.CheckStatus{}, fmt.Errorf("failed to list statuses of %s: %w", pr.SHA, err)
+			return false, fmt.Errorf("failed to list statuses of %s: %w", pr.SHA, err)
 		}
 		if status.GetContext() == statusContext {
-			return vcs.CheckStatus{
-				Found:     true,
-				Pending:   status.GetState() == "pending",
-				UpdatedAt: status.GetUpdatedAt().Time,
-			}, nil
+			return true, nil
 		}
 	}
-	return vcs.CheckStatus{}, nil
+	return false, nil
 }

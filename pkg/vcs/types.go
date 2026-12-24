@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/msg"
@@ -31,9 +30,9 @@ type Client interface {
 	GetPullRequestHeadSHA(ctx context.Context, pr PullRequest) (string, error)
 	// CommitStatus sets a status for a specific commit on the remote VCS
 	CommitStatus(context.Context, PullRequest, pkg.CommitState) error
-	// GetCommitStatus returns the status this instance set on the PR/MR's head
-	// commit, if it set one
-	GetCommitStatus(ctx context.Context, pr PullRequest) (CheckStatus, error)
+	// HasCommitStatus reports whether this instance set a status, of any
+	// state, on the PR/MR's head commit
+	HasCommitStatus(ctx context.Context, pr PullRequest) (bool, error)
 	// ListOpenPullRequests returns the open PRs/MRs of a repository, given as
 	// a clone URL or its path ("owner/repo"), as webhooks would describe them.
 	// PRs/MRs from forks are left out unless they are allowed.
@@ -72,16 +71,6 @@ type Client interface {
 	CloneUsername() string
 	Email() string
 	ToEmoji(pkg.CommitState) string
-}
-
-// CheckStatus is the commit status an instance set on a commit.
-type CheckStatus struct {
-	// Found is false when the instance set no status on the commit.
-	Found bool
-	// Pending is true while the status says the check is running.
-	Pending bool
-	// UpdatedAt is when the status was last set.
-	UpdatedAt time.Time
 }
 
 // ReviewSuggestion represents a code suggestion to post on a specific file+line in a PR.

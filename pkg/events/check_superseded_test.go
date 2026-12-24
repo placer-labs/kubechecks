@@ -19,20 +19,28 @@ import (
 )
 
 func TestIsSuperseded(t *testing.T) {
+	headReadInterval = time.Millisecond
+	type read struct {
+		sha string
+		err error
+	}
 	tests := map[string]struct {
-		headSHA string
-		err     error
-		want    bool
+		reads []read
+		want  bool
 	}{
-		"head still at the checked commit": {headSHA: "abc", want: false},
-		"head moved on":                    {headSHA: "def", want: true},
-		"empty head":                       {headSHA: "", want: false},
-		"lookup fails":                     {err: errors.New("boom"), want: false},
+		"head still at the checked commit": {reads: []read{{sha: "abc"}}, want: false},
+		"head moved on":                    {reads: []read{{sha: "def"}, {sha: "def"}}, want: true},
+		"first read lagged":                {reads: []read{{sha: "old"}, {sha: "abc"}}, want: false},
+		"second read fails":                {reads: []read{{sha: "def"}, {err: errors.New("boom")}}, want: false},
+		"empty head":                       {reads: []read{{sha: ""}}, want: false},
+		"lookup fails":                     {reads: []read{{err: errors.New("boom")}}, want: false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			client := vcsmocks.NewMockClient(t)
-			client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return(tt.headSHA, tt.err)
+			client := vcsmocks.NewMockClient(t) // strict: no read past the listed ones
+			for _, r := range tt.reads {
+				client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return(r.sha, r.err).Once()
+			}
 
 			ce := &CheckEvent{
 				logger:      zerolog.Nop(),
@@ -50,7 +58,8 @@ func TestIsSuperseded(t *testing.T) {
 // tidied comments before they were posted.
 func TestPublishSkipsResultsOfSupersededCheck(t *testing.T) {
 	client := vcsmocks.NewMockClient(t) // strict: no results or status may be posted
-	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("def", nil).Once()
+	headReadInterval = time.Millisecond
+	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("def", nil).Twice()
 	// its "running" comments say the check was dropped, with nothing else
 	retired := mock.MatchedBy(func(chunks []string) bool {
 		return len(chunks) == 1 && strings.Contains(chunks[0], "newer commit") && strings.Contains(chunks[0], "abc")

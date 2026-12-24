@@ -336,72 +336,6 @@ func (_c *MockClient_GetArchive_Call) RunAndReturn(run func(ctx context.Context,
 	return _c
 }
 
-// GetCommitStatus provides a mock function for the type MockClient
-func (_mock *MockClient) GetCommitStatus(ctx context.Context, pr vcs.PullRequest) (vcs.CheckStatus, error) {
-	ret := _mock.Called(ctx, pr)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetCommitStatus")
-	}
-
-	var r0 vcs.CheckStatus
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) (vcs.CheckStatus, error)); ok {
-		return returnFunc(ctx, pr)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) vcs.CheckStatus); ok {
-		r0 = returnFunc(ctx, pr)
-	} else {
-		r0 = ret.Get(0).(vcs.CheckStatus)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, vcs.PullRequest) error); ok {
-		r1 = returnFunc(ctx, pr)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockClient_GetCommitStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetCommitStatus'
-type MockClient_GetCommitStatus_Call struct {
-	*mock.Call
-}
-
-// GetCommitStatus is a helper method to define mock.On call
-//   - ctx context.Context
-//   - pr vcs.PullRequest
-func (_e *MockClient_Expecter) GetCommitStatus(ctx any, pr any) *MockClient_GetCommitStatus_Call {
-	return &MockClient_GetCommitStatus_Call{Call: _e.mock.On("GetCommitStatus", ctx, pr)}
-}
-
-func (_c *MockClient_GetCommitStatus_Call) Run(run func(ctx context.Context, pr vcs.PullRequest)) *MockClient_GetCommitStatus_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 vcs.PullRequest
-		if args[1] != nil {
-			arg1 = args[1].(vcs.PullRequest)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_GetCommitStatus_Call) Return(checkStatus vcs.CheckStatus, err error) *MockClient_GetCommitStatus_Call {
-	_c.Call.Return(checkStatus, err)
-	return _c
-}
-
-func (_c *MockClient_GetCommitStatus_Call) RunAndReturn(run func(ctx context.Context, pr vcs.PullRequest) (vcs.CheckStatus, error)) *MockClient_GetCommitStatus_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // GetHookByUrl provides a mock function for the type MockClient
 func (_mock *MockClient) GetHookByUrl(ctx context.Context, repoName string, webhookUrl string) (*vcs.WebHookConfig, error) {
 	ret := _mock.Called(ctx, repoName, webhookUrl)
@@ -716,6 +650,72 @@ func (_c *MockClient_GitCredentials_Call) Return(username string, password strin
 }
 
 func (_c *MockClient_GitCredentials_Call) RunAndReturn(run func(ctx context.Context) (string, string, error)) *MockClient_GitCredentials_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// HasCommitStatus provides a mock function for the type MockClient
+func (_mock *MockClient) HasCommitStatus(ctx context.Context, pr vcs.PullRequest) (bool, error) {
+	ret := _mock.Called(ctx, pr)
+
+	if len(ret) == 0 {
+		panic("no return value specified for HasCommitStatus")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) (bool, error)); ok {
+		return returnFunc(ctx, pr)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) bool); ok {
+		r0 = returnFunc(ctx, pr)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, vcs.PullRequest) error); ok {
+		r1 = returnFunc(ctx, pr)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_HasCommitStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'HasCommitStatus'
+type MockClient_HasCommitStatus_Call struct {
+	*mock.Call
+}
+
+// HasCommitStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - pr vcs.PullRequest
+func (_e *MockClient_Expecter) HasCommitStatus(ctx any, pr any) *MockClient_HasCommitStatus_Call {
+	return &MockClient_HasCommitStatus_Call{Call: _e.mock.On("HasCommitStatus", ctx, pr)}
+}
+
+func (_c *MockClient_HasCommitStatus_Call) Run(run func(ctx context.Context, pr vcs.PullRequest)) *MockClient_HasCommitStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 vcs.PullRequest
+		if args[1] != nil {
+			arg1 = args[1].(vcs.PullRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_HasCommitStatus_Call) Return(b bool, err error) *MockClient_HasCommitStatus_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockClient_HasCommitStatus_Call) RunAndReturn(run func(ctx context.Context, pr vcs.PullRequest) (bool, error)) *MockClient_HasCommitStatus_Call {
 	_c.Call.Return(run)
 	return _c
 }

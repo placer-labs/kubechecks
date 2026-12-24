@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,14 +62,13 @@ func TestListOpenPullRequests(t *testing.T) {
 	assert.Equal(t, []string{"x"}, prs[0].Labels)
 }
 
-func TestGetCommitStatus(t *testing.T) {
+func TestHasCommitStatus(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
-		want vcs.CheckStatus
+		want bool
 	}{
-		"none":    {`[]`, vcs.CheckStatus{}},
-		"running": {`[{"status":"running","name":"kubechecks (e2e)","created_at":"2026-12-24T10:00:00Z","started_at":"2026-12-24T10:01:00Z"}]`, vcs.CheckStatus{Found: true, Pending: true, UpdatedAt: time.Date(2026, 12, 24, 10, 1, 0, 0, time.UTC)}},
-		"success": {`[{"status":"success","name":"kubechecks (e2e)","created_at":"2026-12-24T10:00:00Z","finished_at":"2026-12-24T10:05:00Z"}]`, vcs.CheckStatus{Found: true, UpdatedAt: time.Date(2026, 12, 24, 10, 5, 0, 0, time.UTC)}},
+		"none":    {`[]`, false},
+		"running": {`[{"status":"running","name":"kubechecks (e2e)"}]`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var gotName string
@@ -78,11 +76,9 @@ func TestGetCommitStatus(t *testing.T) {
 				gotName = r.URL.Query().Get("name")
 				_, _ = fmt.Fprint(w, tc.body)
 			})
-			got, err := c.GetCommitStatus(context.Background(), vcs.PullRequest{FullName: "group/repo", SHA: "aaa", Config: config.ServerConfig{Identifier: "e2e"}})
+			got, err := c.HasCommitStatus(context.Background(), vcs.PullRequest{FullName: "group/repo", SHA: "aaa", Config: config.ServerConfig{Identifier: "e2e"}})
 			require.NoError(t, err)
 			assert.Equal(t, "kubechecks (e2e)", gotName)
-			assert.True(t, tc.want.UpdatedAt.Equal(got.UpdatedAt), "updated at %s", got.UpdatedAt)
-			got.UpdatedAt = tc.want.UpdatedAt
 			assert.Equal(t, tc.want, got)
 		})
 	}

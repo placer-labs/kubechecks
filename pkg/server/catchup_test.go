@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
+	"github.com/zapier/kubechecks/pkg/checks"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/container"
 	"github.com/zapier/kubechecks/pkg/queue"
@@ -21,53 +22,32 @@ import (
 func testCatchUp(client vcs.Client, repos ...string) (*catchUp, *[]int) {
 	var queued []int
 	return &catchUp{
-		client:  client,
-		repos:   repos,
-		ready:   func() error { return nil },
-		accept:  func(vcs.PullRequest) bool { return true },
-		enqueue: func(_ context.Context, pr vcs.PullRequest) error { queued = append(queued, pr.CheckID); return nil },
-		now:     time.Now,
-
-		pendingWait: time.Millisecond,
-		maxPerRepo:  100,
+		client:     client,
+		repos:      repos,
+		ready:      func() error { return nil },
+		accept:     func(vcs.PullRequest) bool { return true },
+		enqueue:    func(_ context.Context, pr vcs.PullRequest) error { queued = append(queued, pr.CheckID); return nil },
+		maxPerRepo: 100,
 	}, &queued
 }
 
-// Only open pull requests whose head has no result are checked: no status,
-// or a pending one that stays unchanged, so no check is behind it.
-func TestCatchUpQueuesPullRequestsWithoutResult(t *testing.T) {
-	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	prs := []vcs.PullRequest{{CheckID: 1}, {CheckID: 2}, {CheckID: 3}, {CheckID: 4}, {CheckID: 5}}
-	statuses := map[int]vcs.CheckStatus{
-		1: {},            // never checked
-		2: {Found: true}, // has a result
-		3: {Found: true, Pending: true, UpdatedAt: now.Add(-time.Hour)},
-		4: {Found: true, Pending: true, UpdatedAt: now.Add(-time.Minute)},
-	}
-	for name, tc := range map[string]struct {
-		staleAfter time.Duration
-		want       []int
-	}{
-		"any pending is lost":       {0, []int{1, 3, 4}},
-		"pending lost after 30 min": {30 * time.Minute, []int{1, 3}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			client := vcsmocks.NewMockClient(t)
-			client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return(prs, nil).Once()
-			client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(func(_ context.Context, pr vcs.PullRequest) (vcs.CheckStatus, error) {
-				if pr.CheckID == 5 {
-					return vcs.CheckStatus{}, errors.New("boom")
-				}
-				return statuses[pr.CheckID], nil
-			})
-			c, queued := testCatchUp(client, "owner/repo")
-			c.pendingStaleAfter = tc.staleAfter
-			c.now = func() time.Time { return now }
-
-			c.run(context.Background())
-			assert.Equal(t, tc.want, *queued)
-		})
-	}
+// Only open pull requests whose head has no status are checked; one whose
+// status can't be read is skipped.
+func TestCatchUpQueuesPullRequestsWithoutStatus(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}, {CheckID: 3}}, nil).Once()
+	client.On("HasCommitStatus", mock.Anything, mock.Anything).Return(func(_ context.Context, pr vcs.PullRequest) (bool, error) {
+		switch pr.CheckID {
+		case 2:
+			return true, nil
+		case 3:
+			return false, errors.New("boom")
+		}
+		return false, nil
+	})
+	c, queued := testCatchUp(client, "owner/repo")
+	c.run(context.Background())
+	assert.Equal(t, []int{1}, *queued)
 }
 
 // Pull requests that fail the label filter are skipped without reading
@@ -75,7 +55,7 @@ func TestCatchUpQueuesPullRequestsWithoutResult(t *testing.T) {
 func TestCatchUpWaitsForAppsAndFiltersLabels(t *testing.T) {
 	client := vcsmocks.NewMockClient(t)
 	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}}, nil).Once()
-	client.On("GetCommitStatus", mock.Anything, mock.MatchedBy(func(pr vcs.PullRequest) bool { return pr.CheckID == 2 })).Return(vcs.CheckStatus{}, nil).Once()
+	client.On("HasCommitStatus", mock.Anything, mock.MatchedBy(func(pr vcs.PullRequest) bool { return pr.CheckID == 2 })).Return(false, nil).Once()
 
 	c, queued := testCatchUp(client, "owner/repo")
 	var polls atomic.Int32
@@ -100,7 +80,7 @@ func TestCatchUpEnqueueErrors(t *testing.T) {
 	client.On("ListOpenPullRequests", mock.Anything, "broken/repo").Return(nil, errors.New("not found")).Once()
 	client.On("ListOpenPullRequests", mock.Anything, "full/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}}, nil).Once()
 	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 3}, {CheckID: 4}}, nil).Once()
-	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(vcs.CheckStatus{}, nil)
+	client.On("HasCommitStatus", mock.Anything, mock.Anything).Return(false, nil)
 
 	c, _ := testCatchUp(client, "broken/repo", "full/repo", "owner/repo", "never/reached")
 	var attempts []int
@@ -124,7 +104,7 @@ func TestCatchUpEnqueueErrors(t *testing.T) {
 func TestCatchUpLeavesRoomInQueue(t *testing.T) {
 	client := vcsmocks.NewMockClient(t)
 	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}, {CheckID: 3}}, nil).Once()
-	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(vcs.CheckStatus{}, nil)
+	client.On("HasCommitStatus", mock.Anything, mock.Anything).Return(false, nil)
 	c, queued := testCatchUp(client, "owner/repo")
 	c.maxPerRepo = 2
 	c.run(context.Background())
@@ -137,26 +117,26 @@ func TestCatchUpOffWithoutRepos(t *testing.T) {
 
 	client := vcsmocks.NewMockClient(t) // no calls expected
 	srv := NewServer(container.Container{VcsClient: client, Config: config.ServerConfig{CatchupRepos: []string{""}, MaxRepoWorkerQueueSize: 100}}, nil, nil)
-	c := srv.newCatchUp(0)
+	c := srv.newCatchUp()
 	assert.Equal(t, 50, c.maxPerRepo)
 	c.ready = func() error { t.Fatal("waited for apps with no repos configured"); return nil }
 	c.run(context.Background())
 	require.Empty(t, c.repos)
 }
 
-// A pending status that turns final while the catch-up waits belongs to a
-// check on a pod that was shutting down: it is not checked again.
-func TestCatchUpSkipsPendingThatSettles(t *testing.T) {
-	client := vcsmocks.NewMockClient(t)
-	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}}, nil).Once()
-	pending := vcs.CheckStatus{Found: true, Pending: true}
-	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(pending, nil).Twice()
-	client.On("GetCommitStatus", mock.Anything, mock.MatchedBy(func(pr vcs.PullRequest) bool { return pr.CheckID == 1 })).
-		Return(vcs.CheckStatus{Found: true}, nil).Once()
-	client.On("GetCommitStatus", mock.Anything, mock.MatchedBy(func(pr vcs.PullRequest) bool { return pr.CheckID == 2 })).
-		Return(pending, nil).Once()
-
-	c, queued := testCatchUp(client, "owner/repo")
-	c.run(context.Background())
-	assert.Equal(t, []int{2}, *queued)
+// The server's catch-up marks its requests, so the queue can drop one for a
+// commit a webhook already queued.
+func TestCatchUpMarksRequests(t *testing.T) {
+	var got vcs.Trigger
+	release := make(chan struct{})
+	srv := NewServer(container.Container{Config: config.ServerConfig{MaxRepoWorkerQueueSize: 10}}, nil, nil)
+	srv.queueManager = queue.NewQueueManager(queue.Config{QueueSize: 10}, func(_ context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ queue.AIReviewChecker) error {
+		got = pr.Trigger
+		close(release)
+		return nil
+	})
+	t.Cleanup(func() { _ = srv.queueManager.Shutdown(context.Background()) })
+	require.NoError(t, srv.newCatchUp().enqueue(context.Background(), vcs.PullRequest{CloneURL: "https://github.com/owner/repo.git", CheckID: 1, SHA: "abc"}))
+	<-release
+	assert.Equal(t, vcs.TriggerCatchUp, got)
 }
