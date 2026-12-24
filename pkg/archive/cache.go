@@ -2,6 +2,7 @@ package archive
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/zapier/kubechecks/pkg"
+	"github.com/zapier/kubechecks/pkg/cachedir"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -22,6 +24,7 @@ type Cache struct {
 	lock       sync.RWMutex
 	entries    map[string]*CacheEntry
 	baseDir    string
+	runDir     *cachedir.Dir
 	ttl        time.Duration
 	downloader *Downloader
 	done       chan struct{}
@@ -61,10 +64,15 @@ func NewCache(cfg Config) (*Cache, error) {
 		retryDelay: 10 * time.Second,
 	}
 
-	// Create base directory
-	if err := os.MkdirAll(cfg.BaseDir, 0o700); err != nil {
+	// Archives go in a directory of this process's; those of processes that
+	// are gone, and archives earlier versions kept directly in BaseDir, are
+	// removed, since nothing would expire them.
+	runDir, err := cachedir.Claim(cfg.BaseDir, isCommitHash)
+	if err != nil {
 		return nil, fmt.Errorf("failed to create archive cache directory %s: %w", cfg.BaseDir, err)
 	}
+	cache.baseDir = runDir.Path
+	cache.runDir = runDir
 
 	log.Info().
 		Str("dir", cfg.BaseDir).
@@ -78,6 +86,15 @@ func NewCache(cfg Config) (*Cache, error) {
 	go cache.startMetricsUpdateRoutine()
 
 	return cache, nil
+}
+
+// isCommitHash reports whether name is a full SHA-1 or SHA-256 commit hash.
+func isCommitHash(name string) bool {
+	if len(name) != 40 && len(name) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(name)
+	return err == nil
 }
 
 // GetOrDownload retrieves a cached archive or downloads it if not present.
@@ -268,6 +285,11 @@ func (c *Cache) Release(archiveURL, mergeCommitSHA string) {
 func (c *Cache) Shutdown() {
 	log.Info().Msg("shutting down archive cache")
 	close(c.done)
+	// the files stay for whatever still reads them; the next process
+	// removes them
+	if c.runDir != nil {
+		c.runDir.Close()
+	}
 }
 
 // startCleanupRoutine runs background cleanup for stale archives

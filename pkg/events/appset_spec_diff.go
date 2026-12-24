@@ -25,12 +25,12 @@ import (
 // generates — often hundreds — because the matcher flagged the AppSet as
 // affected. Structural AppSet changes still surface via the spec-diff
 // findings emitted alongside.
-func filterAppsByChangeList(apps []v1alpha1.Application, changeList []string, targetBranch string, logger zerolog.Logger) []v1alpha1.Application {
+func filterAppsByChangeList(apps []v1alpha1.Application, changeList []string, targetBranch, defaultBranch string, logger zerolog.Logger) []v1alpha1.Application {
 	dir := appdir.NewAppDirectory()
 	for _, app := range apps {
 		dir.AddApp(app)
 	}
-	matched := dir.FindAppsBasedOnChangeList(changeList, targetBranch)
+	matched := dir.FindAppsBasedOnChangeList(changeList, targetBranch, defaultBranch)
 	logger.Info().
 		Int("generated", len(apps)).
 		Int("queued", len(matched)).
@@ -57,10 +57,10 @@ func appSetSpecDiffForChange(
 	appSetName string,
 	headApps, baseApps []v1alpha1.Application,
 	changeList []string,
-	targetBranch string,
+	targetBranch, defaultBranch string,
 ) []appSetSpecFinding {
-	headForDiff := filterAppsByChangeList(headApps, changeList, targetBranch, logger)
-	baseForDiff := filterAppsByChangeList(baseApps, changeList, targetBranch, logger)
+	headForDiff := filterAppsByChangeList(headApps, changeList, targetBranch, defaultBranch, logger)
+	baseForDiff := filterAppsByChangeList(baseApps, changeList, targetBranch, defaultBranch, logger)
 	return computeAppSetSpecDiff(logger, appSetName, headForDiff, baseForDiff)
 }
 

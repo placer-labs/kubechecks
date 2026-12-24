@@ -2,6 +2,7 @@ package argo_client
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -16,23 +17,23 @@ func containsGlob(path string) bool {
 }
 
 // copyGlobValueFiles expands a glob-style Helm value file path (resolved
-// relative to srcAppPath) and copies each matching file into destAppDir,
-// preserving its location relative to the source app directory. The original
-// glob entry is left in source.Helm.ValueFiles so the Argo CD repo server can
-// expand it once it receives the package.
+// relative to the app directory) and copies each matching file into the
+// package at the same path. The original glob entry is left in
+// source.Helm.ValueFiles so the Argo CD repo server can expand it once it
+// receives the package.
 //
-// repoRoot anchors the source side and destDir anchors the destination side.
-// The function rejects absolute valueFile paths and any expanded match or
-// computed destination that escapes its respective root, so a maliciously
-// crafted Application spec cannot read or write files outside the repo / temp
-// package directory.
-func copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir string, source v1alpha1.ApplicationSource, valueFile string) error {
+// Absolute patterns are rejected; patterns leaving the repository, and
+// matches that are symlinks to files outside it, fail through repoFiles.
+func copyGlobValueFiles(files *repoFiles, destDir, appPath string, source v1alpha1.ApplicationSource, valueFile string) error {
 	if filepath.IsAbs(valueFile) {
 		return fmt.Errorf("absolute value file paths are not permitted: %q", valueFile)
 	}
 
-	pattern := filepath.Join(srcAppPath, valueFile)
-	matches, err := filepath.Glob(pattern)
+	pattern, err := repoPath(filepath.Join(appPath, valueFile))
+	if err != nil {
+		return err
+	}
+	matches, err := fs.Glob(files.FS(), filepath.ToSlash(pattern))
 	if err != nil {
 		return fmt.Errorf("failed to expand glob %q: %w", valueFile, err)
 	}
@@ -47,81 +48,12 @@ func copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir string, source
 		return fmt.Errorf("glob value file %q matched no files", valueFile)
 	}
 
-	resolvedRepoRoot, err := resolveExisting(repoRoot)
-	if err != nil {
-		return fmt.Errorf("failed to resolve repo root: %w", err)
-	}
-	absDestDir, err := absClean(destDir)
-	if err != nil {
-		return fmt.Errorf("failed to resolve package dir: %w", err)
-	}
-
 	for _, match := range matches {
-		resolvedMatch, err := resolveExisting(match)
-		if err != nil {
-			return fmt.Errorf("failed to resolve %q: %w", match, err)
-		}
-		if !isWithin(resolvedMatch, resolvedRepoRoot) {
-			return fmt.Errorf("globbed value file %q escapes repo root", match)
-		}
-
-		relFromAppPath, err := filepath.Rel(srcAppPath, match)
-		if err != nil {
-			return fmt.Errorf("failed to compute relative path for %q: %w", match, err)
-		}
-
-		dst := filepath.Join(destAppDir, relFromAppPath)
-		absDst, err := absClean(dst)
-		if err != nil {
-			return fmt.Errorf("failed to resolve destination %q: %w", dst, err)
-		}
-		if !isWithin(absDst, absDestDir) {
-			return fmt.Errorf("destination for %q escapes package dir", match)
-		}
-
-		if err := copyFile(match, dst); err != nil {
+		if err := files.copyFile(match, destDir); err != nil {
 			if !ignoreValuesFileCopyError(source, match, err) {
 				return fmt.Errorf("failed to copy globbed value file %q: %w", match, err)
 			}
 		}
 	}
 	return nil
-}
-
-// resolveExisting returns an absolute, symlink-resolved path. The path must
-// exist on disk; this is used on the source side so symlinks planted inside
-// the repo cannot redirect us outside it.
-func resolveExisting(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
-}
-
-// absClean returns the cleaned absolute form of path without resolving
-// symlinks. Used on the destination side, where the target path may not exist
-// yet and where we control the tree (so symlink redirection is not a concern).
-func absClean(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Clean(abs), nil
-}
-
-// isWithin reports whether child is identical to parent or sits inside it.
-// Both arguments must be cleaned absolute paths.
-func isWithin(child, parent string) bool {
-	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	if rel == ".." {
-		return false
-	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

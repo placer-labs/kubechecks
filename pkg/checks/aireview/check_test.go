@@ -199,3 +199,15 @@ func TestRepoFilesDontFollowSymlinksOut(t *testing.T) {
 	}}}
 	assert.NotContains(t, extractHelmValues(checks.Request{App: app, Repo: repo}), "outside-secret")
 }
+
+// Suggestions can only be posted on files present at the head: not on deleted
+// files or the old name of a renamed one.
+func TestSuggestableFiles(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "apps/b"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "apps/b/values.yaml"), []byte("a: 1\n"), 0o600))
+
+	changed := []string{"apps/b/values.yaml", "apps/a/values.yaml", "apps/b"}
+	assert.Equal(t, []string{"apps/b/values.yaml"}, suggestableFiles(checks.Request{Repo: &git.Repo{Directory: dir}, ChangedFiles: changed}))
+	assert.Equal(t, changed, suggestableFiles(checks.Request{ChangedFiles: changed}), "without a checkout every file is kept")
+}

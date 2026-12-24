@@ -10,8 +10,11 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -284,4 +287,48 @@ func hasStatus(s fakeState, sha string, since int, state string) bool {
 		}
 	}
 	return false
+}
+
+// An Application created after kubechecks started, on the fake GitHub's
+// self-hosted URL and tracking HEAD, is checked when a pull request into the
+// default branch changes its files.
+func TestApplicationCreatedAfterStartup(t *testing.T) {
+	e := loadEnv(t)
+	n := prNumber(8)
+	name := fmt.Sprintf("e2e-late-%d", n)
+	manifest := fmt.Sprintf(`apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: %s
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git
+    targetRevision: HEAD
+    path: apps/plain
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: e2e-plain
+`, name)
+	path := filepath.Join(t.TempDir(), "app.yaml")
+	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.kubectl(t.Context(), t, "apply", "-f", path)
+	t.Cleanup(func() {
+		e.kubectl(context.Background(), t, "-n", "argocd", "delete", "application", name, "--wait=false")
+	})
+	// let the watcher see it
+	time.Sleep(5 * time.Second)
+
+	pr := e.openPR(t, prSpec{
+		Number: n,
+		Files:  map[string]string{"apps/plain/configmap.yaml": plainConfigMap("late", "")},
+	})
+	since := e.state(t).seq()
+	e.trigger(t, "pull_request", pullRequestEvent(pr, "opened"))
+
+	r := e.waitForCheck(t, pr, since)
+	requireContains(t, "report", r.Comment, name, "e2e-plain")
 }

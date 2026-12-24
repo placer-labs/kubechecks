@@ -75,7 +75,7 @@ func TestVcsToArgoMap_ConcurrentWatchersAndChecks(t *testing.T) {
 				apps := NewAppDirectory().
 					Union(v2a.GetAppsInRepo(concurrencyRepo)).
 					Union(v2a.WalkKustomizeApps(concurrencyRepo, rootFS))
-				_ = apps.FindAppsBasedOnChangeList([]string{"apps/app-1/values.yaml"}, "main")
+				_ = apps.FindAppsBasedOnChangeList([]string{"apps/app-1/values.yaml"}, "main", "main")
 				_ = NewAppSetDirectory().Union(v2a.GetAppSetsInRepo(concurrencyRepo)).Count()
 				_ = v2a.GetVcsRepos()
 				_ = v2a.RepoCount()

@@ -1305,3 +1305,74 @@ func TestBuildRepoKeepsThePRPage(t *testing.T) {
 	pr := &github.PullRequest{HTMLURL: new("https://github.com/owner/repo/pull/1")}
 	assert.Equal(t, "https://github.com/owner/repo/pull/1", c.buildRepo(pr).URL)
 }
+
+// A renamed file is reported under both names, so the app that lost it is
+// checked too; copies and other changes only under their name.
+func TestClient_GetPullRequestFiles_Renames(t *testing.T) {
+	file := func(name, status, previous string) *github.CommitFile {
+		f := &github.CommitFile{Filename: new(name), Status: new(status)}
+		if previous != "" {
+			f.PreviousFilename = new(previous)
+		}
+		return f
+	}
+	mockPR := githubMocks.NewMockPullRequestsServices(t)
+	mockPR.On("ListFilesIter", mock.Anything, "owner", "repo", 123, mock.Anything).Return(seqOf([]*github.CommitFile{
+		file("apps/b/values.yaml", "renamed", "apps/a/values.yaml"),
+		file("apps/c/values.yaml", "copied", "apps/a/other.yaml"),
+		file("apps/d/x.yaml", "modified", ""),
+		file("apps/e/y.yaml", "renamed", "apps/d/x.yaml"),
+	}, nil)).Once()
+
+	c := &Client{googleClient: &GClient{PullRequests: mockPR}}
+	files, err := c.GetPullRequestFiles(context.Background(), vcs.PullRequest{Owner: "owner", Name: "repo", CheckID: 123})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"apps/b/values.yaml", "apps/a/values.yaml", "apps/c/values.yaml", "apps/d/x.yaml", "apps/e/y.yaml"}, files)
+}
+
+// The listing cap counts files GitHub lists, not the paths renames add.
+func TestClient_GetPullRequestFiles_RenamesUnderCap(t *testing.T) {
+	files := listedFiles(maxListedPullRequestFiles - 1)
+	for i, f := range files {
+		f.Status = new("renamed")
+		f.PreviousFilename = new(fmt.Sprintf("old%d.yaml", i))
+	}
+	mockPR := githubMocks.NewMockPullRequestsServices(t) // no Get call expected
+	mockPR.On("ListFilesIter", mock.Anything, "owner", "repo", 123, mock.Anything).Return(seqOf(files, nil)).Once()
+
+	c := &Client{googleClient: &GClient{PullRequests: mockPR}}
+	got, err := c.GetPullRequestFiles(context.Background(), vcs.PullRequest{Owner: "owner", Name: "repo", CheckID: 123})
+	require.NoError(t, err)
+	assert.Len(t, got, 2*(maxListedPullRequestFiles-1))
+}
+
+// A replan comment on a closed or merged pull request does not start a check.
+func TestClient_buildRepoFromComment_ClosedPR(t *testing.T) {
+	for name, pr := range map[string]*github.PullRequest{
+		"closed": {Number: new(7), State: new("closed")},
+		"merged": {Number: new(7), State: new("closed"), Merged: new(true)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Client{googleClient: MockGitHubPullRequestMethod("Get", []any{
+				pr, &github.Response{Response: &http.Response{StatusCode: http.StatusOK}}, nil,
+			})}
+			_, err := c.buildRepoFromComment(context.Background(), &github.IssueCommentEvent{
+				Issue: &github.Issue{Number: new(7)},
+				Repo:  &github.Repository{Name: new("repo"), Owner: &github.User{Login: new("owner")}},
+			})
+			require.ErrorIs(t, err, vcs.ErrInvalidType)
+		})
+	}
+}
+
+// A pull request with conflicts is reported as such even when GitHub still
+// returns a merge commit, which is then left over from an earlier head.
+func TestClient_GetArchive_NotMergeableWithLeftoverMergeCommit(t *testing.T) {
+	mockPR := NewMockPullRequestsServicesWithGet(t,
+		prResponse{headSHA: "new-sha", mergeCommitSHA: "old-merge", mergeable: new(false)},
+	)
+	c := &Client{googleClient: &GClient{PullRequests: mockPR}, archiveRetry: fastRetry}
+
+	_, err := c.GetArchive(context.Background(), vcs.PullRequest{Owner: "owner", Name: "repo", CheckID: 42, SHA: "new-sha"})
+	require.ErrorContains(t, err, "not mergeable")
+}
