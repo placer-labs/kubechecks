@@ -11,13 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/go-git/go-billy/v5/osfs"
 	gogit "github.com/go-git/go-git/v5"
 	gogitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/cache"
 	gogithttp "github.com/go-git/go-git/v5/plumbing/transport/http"
-	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
@@ -41,24 +38,6 @@ type Repo struct {
 
 	BaseBranchName string // Original base branch (e.g., main/master)
 	MergeCommitSHA string // Archive cache key; set only for archive-mode repos
-}
-
-// openRepo opens the repository in dir, like gogit.PlainOpen, but lets it
-// read objects through absolute alternates paths: a Clone result from the
-// persistent cache borrows its objects from the cache's object store.
-func openRepo(dir string) (*gogit.Repository, error) {
-	worktree := osfs.New(dir)
-	dot, err := worktree.Chroot(gogit.GitDirName)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := dot.Stat(""); err != nil {
-		return nil, gogit.ErrRepositoryNotExists
-	}
-	storage := filesystem.NewStorageWithOptions(dot, cache.NewObjectLRUDefault(), filesystem.Options{
-		AlternatesFS: osfs.New(string(filepath.Separator)),
-	})
-	return gogit.Open(storage, worktree)
 }
 
 func New(cfg config.ServerConfig, cloneUrl, branchName string) *Repo {
@@ -120,15 +99,16 @@ func (r *Repo) getAuth(ctx context.Context) (*gogithttp.BasicAuth, error) {
 // isVcsURL reports whether cloneURL is served by the configured VCS: same
 // host and port as its base URL, over https, or over http when the base URL
 // is http. Host names are compared case-insensitively and without a "www."
-// prefix, and GitHub's API host stands for github.com. Other URLs, including
-// ssh-style ones, which these credentials do not apply to, are not.
+// prefix. For GitHub, whose API can live on an "api." host (api.github.com,
+// api.<name>.ghe.com), the host without "api." matches too. Other URLs,
+// including ssh-style ones, which these credentials do not apply to, are not.
 func isVcsURL(cfg config.ServerConfig, cloneURL string) bool {
+	vcsType := cfg.VcsType
+	if vcsType == "" {
+		vcsType = "github"
+	}
 	base := cfg.VcsBaseUrl
 	if base == "" {
-		vcsType := cfg.VcsType
-		if vcsType == "" {
-			vcsType = "github"
-		}
 		base = "https://" + vcsType + ".com"
 	}
 	want, err := url.Parse(base)
@@ -148,16 +128,22 @@ func isVcsURL(cfg config.ServerConfig, cloneURL string) bool {
 	default:
 		return false
 	}
-	return hostKey(want) == hostKey(got)
+	host := hostKey(got)
+	if host == hostKey(want) {
+		return true
+	}
+	if vcsType == "github" {
+		if gitHost, ok := strings.CutPrefix(hostKey(want), "api."); ok {
+			return host == gitHost
+		}
+	}
+	return false
 }
 
 // hostKey is u's host name, lowercased and without "www.", with its port when
 // that is not the scheme's default.
 func hostKey(u *url.URL) string {
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
-	if host == "api.github.com" {
-		host = "github.com"
-	}
 	port := u.Port()
 	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
 		port = ""
@@ -277,7 +263,11 @@ func (r *Repo) initCache(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.setupRemoteHead(ctx, repo)
+	// Only clones of HEAD need origin/HEAD, and they set it up again.
+	if err := r.setupRemoteHead(ctx, repo); err != nil {
+		log.Warn().Err(err).Str("url", r.CloneURL).Msg("failed to set up refs/remotes/origin/HEAD, continuing anyway")
+	}
+	return nil
 }
 
 // setupRemoteHead creates the refs/remotes/origin/HEAD symbolic reference
@@ -343,7 +333,7 @@ func printFile(s string, d fs.DirEntry, err error) error {
 }
 
 func (r *Repo) GetRemoteHead(ctx context.Context) (string, error) {
-	repo, err := openRepo(r.Directory)
+	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to open repository")
 	}
@@ -390,7 +380,7 @@ func (r *Repo) GetRemoteHead(ctx context.Context) (string, error) {
 }
 
 func (r *Repo) GetCurrentBranch() (string, error) {
-	repo, err := openRepo(r.Directory)
+	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to open repository")
 	}
@@ -416,7 +406,7 @@ func (r *Repo) Checkout(branchName string) error {
 		Msg("checking out branch with go-git")
 
 	// Open the repository
-	repo, err := openRepo(r.Directory)
+	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		return errors.Wrap(err, "failed to open repository")
 	}
@@ -469,7 +459,7 @@ func (r *Repo) Update(ctx context.Context) error {
 // update fetches the repo's revision (a branch, tag or commit hash) and
 // hard-resets the working copy to it.
 func (r *Repo) update(ctx context.Context) error {
-	repo, err := openRepo(r.Directory)
+	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		return fmt.Errorf("failed to open repository: %w", err)
 	}
@@ -564,12 +554,6 @@ func fetchRevision(ctx context.Context, repo *gogit.Repository, auth *gogithttp.
 		if hash, err := repo.ResolveRevision(plumbing.Revision(rev)); err == nil {
 			return resolvedRevision{hash: *hash}, nil
 		}
-		// ResolveRevision looks up abbreviated hashes among the repository's
-		// own objects only, not those it reads through alternates, so check
-		// the commit already checked out.
-		if head, err := repo.Head(); err == nil && strings.HasPrefix(head.Hash().String(), strings.ToLower(rev)) {
-			return resolvedRevision{hash: head.Hash()}, nil
-		}
 		// The commit may be on a branch not fetched yet.
 		if err := fetch("+refs/heads/*:refs/remotes/origin/*"); err != nil {
 			return resolvedRevision{}, fmt.Errorf("failed to fetch branches: %w", err)
@@ -591,7 +575,7 @@ func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 	defer span.End()
 
 	// Open the repository
-	repo, err := openRepo(r.Directory)
+	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to open repository")
 		return nil, errors.Wrap(err, "failed to open repository")
@@ -658,7 +642,7 @@ func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 
 // GetCurrentCommitSHA returns the current commit SHA
 func (r *Repo) GetCurrentCommitSHA() (string, error) {
-	repo, err := openRepo(r.Directory)
+	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to open repository")
 	}

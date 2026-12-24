@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +25,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/zapier/kubechecks/pkg"
+	"github.com/zapier/kubechecks/pkg/cachedir"
 	"github.com/zapier/kubechecks/pkg/config"
 )
 
@@ -43,12 +46,18 @@ type RepoManager interface {
 // PersistentRepoManager keeps one object store per repository URL, so a
 // repository is downloaded once and later clones only fetch what changed.
 // Every Clone gets its own working copy, pinned to the commit the revision
-// resolved to, which borrows the cached objects through git alternates. The
-// copy does not change until it is released, whatever other callers clone.
+// resolved to, with the cached objects hard-linked into it (git objects are
+// never modified in place). The copy does not change until it is released,
+// whatever other callers clone.
+//
+// Files live in a directory of this process's under the configured one (see
+// cachedir), so processes sharing the directory leave each other alone, and
+// what a process that is gone left behind is removed at start-up.
 type PersistentRepoManager struct {
 	lock          sync.RWMutex
 	repos         map[string]*PersistentRepo
 	persistentDir string
+	runDir        *cachedir.Dir
 	cfg           config.ServerConfig
 	done          chan struct{}
 	shutdownOnce  sync.Once
@@ -61,8 +70,8 @@ type PersistentRepoManager struct {
 
 // cacheCloneTimeout bounds the shared clone of a repository into the cache.
 // It runs detached from the context of whichever caller started it, since
-// others may be waiting on it.
-var cacheCloneTimeout = 15 * time.Minute
+// others may be waiting on it, and later checks benefit from it finishing.
+var cacheCloneTimeout = time.Hour
 
 // checkoutsDirName is the subdirectory of the cache directory that holds the
 // working copies handed out by Clone.
@@ -126,21 +135,22 @@ func NewRepoManager(cfg config.ServerConfig) (RepoManager, error) {
 
 // NewPersistentRepoManager creates a persistent repository cache manager
 func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) (*PersistentRepoManager, error) {
+	// repositories cached directly in persistentDir by earlier versions are
+	// removed too
+	runDir, err := cachedir.Claim(persistentDir, isRepoDirName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to set up persistent repo directory %s: %w", persistentDir, err)
+	}
 	rm := &PersistentRepoManager{
 		repos:         make(map[string]*PersistentRepo),
-		persistentDir: persistentDir,
+		persistentDir: runDir.Path,
+		runDir:        runDir,
 		cfg:           cfg,
 		done:          make(chan struct{}),
 	}
 
-	// Create persistent directory if it doesn't exist
-	if err := os.MkdirAll(persistentDir, 0o700); err != nil {
-		return nil, errors.Wrapf(err, "failed to create persistent repo directory %s", persistentDir)
-	}
-	rm.removeLeftovers()
-
 	log.Info().
-		Str("dir", persistentDir).
+		Str("dir", rm.persistentDir).
 		Str("ttl", cfg.RepoCacheTTL.String()).
 		Msg("persistent repo cache enabled")
 
@@ -151,31 +161,6 @@ func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) (*P
 	go rm.startMetricsUpdateRoutine()
 
 	return rm, nil
-}
-
-// removeLeftovers deletes what an earlier process left in the cache
-// directory: cached repositories, which this process does not track, working
-// copies and unfinished clones. Only names this manager creates are touched,
-// since the directory is configurable.
-func (rm *PersistentRepoManager) removeLeftovers() {
-	entries, err := os.ReadDir(rm.persistentDir)
-	if err != nil {
-		log.Warn().Err(err).Str("dir", rm.persistentDir).Msg("failed to list the repo cache directory")
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		owned := name == checkoutsDirName || strings.HasPrefix(name, cacheTempPrefix) || isRepoDirName(name)
-		if !entry.IsDir() || !owned {
-			continue
-		}
-		path := filepath.Join(rm.persistentDir, name)
-		if err := os.RemoveAll(path); err != nil {
-			log.Warn().Err(err).Str("dir", path).Msg("failed to remove a repo left by an earlier run")
-			continue
-		}
-		log.Info().Str("dir", path).Msg("removed a repo left by an earlier run")
-	}
 }
 
 // cacheTempPrefix names the directories repositories are cloned into before
@@ -269,12 +254,12 @@ type checkoutSource struct {
 // checkoutForCheck fetches revision into the cache and builds the caller's
 // working copy of it.
 func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *PersistentRepo, revision string) (*Repo, error) {
-	src, err := rm.fetchIntoCache(ctx, pr, revision)
+	dir, src, err := rm.fetchAndLink(ctx, pr, revision)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := rm.newCheckout(pr, src)
-	if err != nil {
+	if err := checkout(dir, src); err != nil {
+		pkg.WipeDir(dir)
 		return nil, err
 	}
 	return &Repo{
@@ -286,18 +271,33 @@ func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *Persi
 	}, nil
 }
 
+// fetchAndLink, holding the cache's fetch lock, brings revision up to date in
+// the cache, resolves it, and creates a repository for the working copy with
+// the cache's objects linked into it.
+func (rm *PersistentRepoManager) fetchAndLink(ctx context.Context, pr *PersistentRepo, revision string) (string, checkoutSource, error) {
+	if err := pr.lockFetch(ctx); err != nil {
+		return "", checkoutSource{}, err
+	}
+	defer pr.unlockFetch()
+
+	src, err := rm.fetchIntoCache(ctx, pr, revision)
+	if err != nil {
+		return "", checkoutSource{}, err
+	}
+	dir, err := rm.newCheckoutRepo(pr)
+	if err != nil {
+		return "", checkoutSource{}, err
+	}
+	return dir, src, nil
+}
+
 // fetchIntoCache brings revision up to date in the cached object store and
-// resolves it, holding the store's fetch lock.
+// resolves it. The caller holds the fetch lock.
 func (rm *PersistentRepoManager) fetchIntoCache(ctx context.Context, pr *PersistentRepo, revision string) (checkoutSource, error) {
 	ctx, span := tracer.Start(ctx, "fetchIntoCache")
 	defer span.End()
 
-	if err := pr.lockFetch(ctx); err != nil {
-		return checkoutSource{}, err
-	}
-	defer pr.unlockFetch()
-
-	repo, err := openRepo(pr.Directory)
+	repo, err := gogit.PlainOpen(pr.Directory)
 	if err != nil {
 		return checkoutSource{}, fmt.Errorf("failed to open cached repository: %w", err)
 	}
@@ -355,10 +355,11 @@ func (rm *PersistentRepoManager) fetchIntoCache(ctx context.Context, pr *Persist
 	return src, nil
 }
 
-// newCheckout creates a working copy of src under the checkouts directory. It
-// has no objects of its own: it reads the cache's through git alternates, and
-// keeps the real remote as origin, so Update and GetRemoteHead work on it.
-func (rm *PersistentRepoManager) newCheckout(pr *PersistentRepo, src checkoutSource) (dir string, err error) {
+// newCheckoutRepo creates an empty repository under the checkouts directory,
+// with the real remote as origin, so Update and GetRemoteHead work on it, and
+// the cache's objects hard-linked in (copied where links are not possible).
+// The caller holds the fetch lock, so no pack file is half written.
+func (rm *PersistentRepoManager) newCheckoutRepo(pr *PersistentRepo) (dir string, err error) {
 	root := filepath.Join(rm.persistentDir, checkoutsDirName)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", fmt.Errorf("failed to create %s: %w", root, err)
@@ -373,49 +374,101 @@ func (rm *PersistentRepoManager) newCheckout(pr *PersistentRepo, src checkoutSou
 		}
 	}()
 
-	init, err := gogit.PlainInit(dir, false)
+	repo, err := gogit.PlainInit(dir, false)
 	if err != nil {
 		return "", fmt.Errorf("failed to initialize the working copy: %w", err)
 	}
-	if _, err := init.CreateRemote(&gogitconfig.RemoteConfig{
+	if _, err := repo.CreateRemote(&gogitconfig.RemoteConfig{
 		Name:  "origin",
 		URLs:  []string{pr.CloneURL},
 		Fetch: []gogitconfig.RefSpec{"+refs/heads/*:refs/remotes/origin/*"},
 	}); err != nil {
 		return "", fmt.Errorf("failed to add origin: %w", err)
 	}
-	if err := init.Storer.AddAlternate(filepath.Join(pr.Directory, gogit.GitDirName)); err != nil {
+	objects := filepath.Join(gogit.GitDirName, "objects")
+	if err := linkObjects(filepath.Join(pr.Directory, objects), filepath.Join(dir, objects)); err != nil {
 		return "", fmt.Errorf("failed to link the cached objects: %w", err)
 	}
+	return dir, nil
+}
 
-	repo, err := openRepo(dir)
+// linkObjects hard-links the pack files and loose objects of the object
+// directory src into dst, copying them where a link cannot be made.
+func linkObjects(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if rel == "info" {
+				return filepath.SkipDir // alternates and the like
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o700)
+		}
+		if strings.HasPrefix(entry.Name(), "tmp") {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if err := os.Link(path, target); err == nil {
+			return nil
+		}
+		return copyFile(path, target)
+	})
+}
+
+func copyFile(src, dst string) (err error) {
+	in, err := os.Open(src)
 	if err != nil {
-		return "", fmt.Errorf("failed to open the working copy: %w", err)
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o400)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	_, err = io.Copy(out, in)
+	return err
+}
+
+// checkout points the working copy in dir at src and writes its files.
+func checkout(dir string, src checkoutSource) error {
+	repo, err := gogit.PlainOpen(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open the working copy: %w", err)
 	}
 	for _, ref := range src.refs {
 		if err := repo.Storer.SetReference(ref); err != nil {
-			return "", fmt.Errorf("failed to copy %s: %w", ref.Name(), err)
+			return fmt.Errorf("failed to copy %s: %w", ref.Name(), err)
 		}
 	}
 	head := plumbing.NewHashReference(plumbing.HEAD, src.commit)
 	if src.branch != "" {
 		branch := plumbing.NewBranchReferenceName(src.branch)
 		if err := repo.Storer.SetReference(plumbing.NewHashReference(branch, src.commit)); err != nil {
-			return "", fmt.Errorf("failed to create branch %s: %w", src.branch, err)
+			return fmt.Errorf("failed to create branch %s: %w", src.branch, err)
 		}
 		head = plumbing.NewSymbolicReference(plumbing.HEAD, branch)
 	}
 	if err := repo.Storer.SetReference(head); err != nil {
-		return "", fmt.Errorf("failed to set HEAD: %w", err)
+		return fmt.Errorf("failed to set HEAD: %w", err)
 	}
 	worktree, err := repo.Worktree()
 	if err != nil {
-		return "", fmt.Errorf("failed to get the worktree: %w", err)
+		return fmt.Errorf("failed to get the worktree: %w", err)
 	}
 	if err := worktree.Reset(&gogit.ResetOptions{Commit: src.commit, Mode: gogit.HardReset}); err != nil {
-		return "", fmt.Errorf("failed to check out %s: %w", src.commit, err)
+		return fmt.Errorf("failed to check out %s: %w", src.commit, err)
 	}
-	return dir, nil
+	return nil
 }
 
 // GetOrCloneRepo returns the cached repo, cloning it into the cache first if
@@ -600,6 +653,11 @@ func (rm *PersistentRepoManager) Shutdown() {
 	rm.shutdownOnce.Do(func() {
 		log.Info().Msg("shutting down persistent repo manager")
 		close(rm.done)
+		// the files stay for whatever still reads them; the next process
+		// removes them
+		if rm.runDir != nil {
+			rm.runDir.Close()
+		}
 	})
 }
 

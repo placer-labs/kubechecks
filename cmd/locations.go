@@ -39,10 +39,11 @@ func processLocations(ctx context.Context, ctr container.Container, locations []
 }
 
 // cloner hands out repos. Location repos are kept for the life of the process
-// and never released, so the repo cache does not expire them.
+// and released only when replaced, so the repo cache does not expire them.
 type cloner interface {
 	Clone(ctx context.Context, cloneUrl, branchName string) (*git.Repo, error)
 	Update(ctx context.Context, repo *git.Repo) error
+	Release(ctx context.Context, repo *git.Repo)
 }
 
 var ErrCannotUseQueryWithFilePath = errors.New("relative and absolute file paths cannot have query parameters")
@@ -67,6 +68,11 @@ func maybeCloneGitUrl(ctx context.Context, repoManager cloner, repoRefreshDurati
 		return "", errors.Wrap(err, "failed to clone")
 	}
 
+	path := repo.Directory
+	subdir := query.Get("subdir")
+	if subdir != "" {
+		path = filepath.Join(path, subdir)
+	}
 	if repoRefreshDuration != 0 {
 		go func() {
 			tick := time.Tick(repoRefreshDuration)
@@ -95,7 +101,16 @@ func maybeCloneGitUrl(ctx context.Context, repoManager cloner, repoRefreshDurati
 						continue
 					}
 
-					// Update the repo reference to point to the new clone
+					// The location handed out at start-up points at the old
+					// directory, so move the new clone there.
+					repoManager.Release(ctx, repo)
+					if newRepo.Directory != repo.Directory {
+						if err := moveDir(newRepo.Directory, repo.Directory); err != nil {
+							log.Error().Err(err).Str("path", repo.Directory).Msg("failed to restore repo directory")
+						} else {
+							newRepo.Directory = repo.Directory
+						}
+					}
 					repo = newRepo
 					log.Info().
 						Str("path", repo.Directory).
@@ -115,13 +130,15 @@ func maybeCloneGitUrl(ctx context.Context, repoManager cloner, repoRefreshDurati
 		}()
 	}
 
-	path := repo.Directory
-	subdir := query.Get("subdir")
-	if subdir != "" {
-		path = filepath.Join(path, subdir)
-	}
-
 	return path, nil
+}
+
+// moveDir moves the directory src to dst, creating dst's parents.
+func moveDir(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
 }
 
 func isGitURL(url string) bool {

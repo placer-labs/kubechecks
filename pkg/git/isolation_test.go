@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	gogit "github.com/go-git/go-git/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -99,10 +100,7 @@ func TestPersistentCloneAfterRestart(t *testing.T) {
 	repo2, err := second.Clone(ctx, remote, "main")
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(repo2.Directory, "main.txt"))
-	if repo.Directory != repo2.Directory {
-		_, statErr := os.Stat(repo.Directory)
-		assert.True(t, os.IsNotExist(statErr), "checkout from the earlier process left behind")
-	}
+	assert.NoDirExists(t, repo.Directory, "checkout from the earlier process left behind")
 }
 
 // One caller giving up does not fail the others waiting on the same clone,
@@ -159,5 +157,46 @@ func TestPersistentCloneReplacesUntrackedRepoDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(repo.Directory, "main.txt"))
 	assert.NoDirExists(t, filepath.Join(stale, "old"))
+	rm.Release(ctx, repo)
+}
+
+// A working copy holds the objects it needs, so it stays usable on its own:
+// without the cache, and when shipped elsewhere with its .git directory.
+func TestPersistentCheckoutIsSelfContained(t *testing.T) {
+	ctx := context.Background()
+	rm := newTestPersistentManager(t, time.Hour)
+	repo, err := rm.Clone(ctx, newLocalRemote(t, "feature"), "feature")
+	require.NoError(t, err)
+	defer rm.Release(ctx, repo)
+
+	copied := filepath.Join(t.TempDir(), "copy")
+	require.NoError(t, os.CopyFS(copied, os.DirFS(repo.Directory)))
+	require.NoError(t, os.RemoveAll(rm.lookup(repo).Directory))
+
+	for _, dir := range []string{repo.Directory, copied} {
+		opened, err := gogit.PlainOpen(dir)
+		require.NoError(t, err)
+		head, err := opened.Head()
+		require.NoError(t, err)
+		commit, err := opened.CommitObject(head.Hash())
+		require.NoError(t, err, dir)
+		_, err = commit.Tree()
+		require.NoError(t, err)
+	}
+}
+
+// A relative cache directory works.
+func TestPersistentRelativeCacheDir(t *testing.T) {
+	ctx := context.Background()
+	remote := newLocalRemote(t)
+	t.Chdir(t.TempDir())
+	rm, err := NewPersistentRepoManager(config.ServerConfig{RepoCacheTTL: time.Hour}, "repos")
+	require.NoError(t, err)
+	defer rm.Shutdown()
+
+	repo, err := rm.Clone(ctx, remote, "main")
+	require.NoError(t, err)
+	assert.True(t, filepath.IsAbs(repo.Directory))
+	assert.FileExists(t, filepath.Join(repo.Directory, "main.txt"))
 	rm.Release(ctx, repo)
 }
