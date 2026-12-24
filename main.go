@@ -7,3 +7,5 @@ import (
 func main() {
 	cmd.Execute()
 }
+
+// probe: Go-only change, do not merge
