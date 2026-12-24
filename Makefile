@@ -1,7 +1,7 @@
 # Makefile for kubechecks
 # Replaces Earthly build system with Docker Buildx + native Go tooling
 
-.PHONY: help build build-debug build-multiarch push-multiarch test lint fmt validate ci clean setup-buildx
+.PHONY: help build build-debug build-multiarch push-multiarch test lint vulncheck fmt validate ci clean setup-buildx
 
 # Default target
 .DEFAULT_GOAL := help
@@ -207,6 +207,9 @@ lint: ## Run golangci-lint
 	@which golangci-lint >/dev/null 2>&1 || \
 		(echo "Error: golangci-lint not found. Install with: go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest" && exit 1)
 	golangci-lint run --timeout 15m --verbose
+
+vulncheck: ## Fail on vulnerable functions the code calls (see hacks/govulncheck.sh)
+	./hacks/govulncheck.sh
 
 fmt: ## Format Go code
 	@echo "==> Formatting Go code..."

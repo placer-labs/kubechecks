@@ -18,3 +18,20 @@ jobs:
       - uses: actions/stale@997185467fa4f803885201cee163a9f38240193d # v10.1.1
         with:
           days-before-stale: '120'
+
+  # New advisories land without a code change, so check the default branch
+  # weekly as well as on each pull request.
+  govulncheck:
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Run govulncheck
+        run: make vulncheck
