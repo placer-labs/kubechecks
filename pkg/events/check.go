@@ -628,6 +628,10 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 	// AI reviews below can still run past the deadline (it then falls back
 	// to the raw reviews), which doesn't make the results incomplete.
 	timedOut := ctx.Err() != nil && !stoppedByQueue(ctx)
+	if stoppedByQueue(ctx) {
+		// A newer commit or shutdown: settle reports it, this check posts nothing.
+		return fmt.Errorf("check stopped before publishing: %w", context.Cause(ctx))
+	}
 
 	var (
 		aiComment   string
@@ -728,6 +732,10 @@ func reportContext(ctx context.Context, timedOut bool) (context.Context, context
 		reportCtx, cancel = context.WithDeadline(base, deadline.Add(timeoutReportTimeout))
 	default:
 		reportCtx, cancel = context.WithCancel(base)
+	}
+	if stoppedByQueue(ctx) {
+		// AfterFunc would cancel only later, from a goroutine of its own.
+		cancel()
 	}
 	stop := context.AfterFunc(ctx, func() {
 		if stoppedByQueue(ctx) {

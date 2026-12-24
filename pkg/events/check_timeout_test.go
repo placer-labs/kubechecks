@@ -158,3 +158,21 @@ func TestReportContextStopsOnQueueCancel(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	assert.NoError(t, reportCtx.Err(), "a timed-out check still gets to report")
 }
+
+// A check the queue has already cancelled posts nothing: settle reports it.
+func TestPublishAfterQueueCancelPostsNothing(t *testing.T) {
+	for _, cause := range []error{pkg.ErrCheckSuperseded, pkg.ErrShuttingDown} {
+		client := vcsmocks.NewMockClient(t) // strict: any call fails the test
+		ce := &CheckEvent{
+			logger:  zerolog.Nop(),
+			ctr:     container.Container{VcsClient: client},
+			vcsNote: msg.NewMessage("repo", 1, 42, client),
+			aiNote:  &msg.Message{NoteID: 43},
+		}
+		require.ErrorIs(t, ce.publish(cancelledBy(cause), time.Now()), cause)
+
+		reportCtx, stop := reportContext(cancelledBy(cause), false)
+		assert.Error(t, reportCtx.Err(), "the report context is done at once")
+		stop()
+	}
+}
