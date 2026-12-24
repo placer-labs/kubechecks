@@ -72,6 +72,12 @@
         "affinity": {
           "type": "object"
         },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
         "annotations": {
           "$ref": "#/$defs/key-value-map"
         },
@@ -245,7 +251,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "type": ["boolean", "null"]
         }
       }
     },

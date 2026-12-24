@@ -1,0 +1,128 @@
+suite: multi replica
+
+templates:
+  - templates/deployment.yaml
+  - templates/leader-election-rbac.yaml
+
+values: [basics.min-values.yaml]
+
+tests:
+  - it: renders one replica as before, without spread or leader election
+    template: templates/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION
+            value: "true"
+
+  - it: leaves leader election off for one replica with the catch-up set
+    template: templates/leader-election-rbac.yaml
+    set:
+      configMap.env.KUBECHECKS_CATCHUP_REPOS: org/repo
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: spreads several replicas softly, without leader election when no startup task is set
+    template: templates/deployment.yaml
+    set:
+      deployment.replicaCount: 3
+    release:
+      name: kubechecks
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: kubechecks
+                  app.kubernetes.io/instance: kubechecks
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION
+            value: "true"
+
+  - it: renders no Lease RBAC for several replicas without startup tasks
+    template: templates/leader-election-rbac.yaml
+    set:
+      deployment.replicaCount: 3
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: turns leader election on for several replicas with the catch-up set
+    template: templates/deployment.yaml
+    set:
+      deployment.replicaCount: 3
+      configMap.env.KUBECHECKS_CATCHUP_REPOS: org/repo
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION
+            value: "true"
+
+  - it: renders Lease RBAC for an autoscaled install that registers webhooks
+    template: templates/leader-election-rbac.yaml
+    set:
+      autoscaling.create: true
+      deployment.env:
+        - name: KUBECHECKS_ENSURE_WEBHOOKS
+          value: "true"
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: keeps leader election off when the values say so
+    template: templates/leader-election-rbac.yaml
+    set:
+      deployment.replicaCount: 3
+      configMap.env.KUBECHECKS_CATCHUP_REPOS: org/repo
+      leaderElection.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: follows a KUBECHECKS_LEADER_ELECTION the user sets
+    template: templates/leader-election-rbac.yaml
+    set:
+      configMap.env.KUBECHECKS_LEADER_ELECTION: "true"
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: uses the user's spread constraints as given
+    template: templates/deployment.yaml
+    set:
+      deployment.replicaCount: 3
+      deployment.topologySpreadConstraints:
+        - maxSkew: 2
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - maxSkew: 2
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: DoNotSchedule
+
+  - it: adds no spread when the user sets pod anti-affinity
+    template: templates/deployment.yaml
+    set:
+      deployment.replicaCount: 3
+      deployment.affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution: []
+    asserts:
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+      - exists:
+          path: spec.template.spec.affinity.podAntiAffinity

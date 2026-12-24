@@ -667,6 +667,7 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 	// that timed out skips this: its report has to fit in timeoutReportTimeout.
 	if !timedOut {
 		if ce.isSuperseded(context.WithoutCancel(ctx)) {
+			checksSupersededAtPublish.Inc()
 			ce.retirePlaceholders(ctx)
 			return nil
 		}

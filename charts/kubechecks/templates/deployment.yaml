@@ -86,7 +86,7 @@ spec:
             - name: KUBECHECKS_ENABLE_PPROF
               value: "true"
             {{- end }}
-            {{- if .Values.leaderElection.enabled }}
+            {{- if include "kubechecks.leaderElection" . }}
             - name: KUBECHECKS_LEADER_ELECTION
               value: "true"
             - name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
@@ -153,6 +153,21 @@ spec:
       {{- with .Values.deployment.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.deployment.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- else }}
+      {{- if and (include "kubechecks.multiReplica" .) (not (dig "podAntiAffinity" nil (.Values.deployment.affinity | default dict))) }}
+      # Spread replicas over nodes when the scheduler can, never blocking it.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "kubechecks.selectorLabels" . | nindent 14 }}
+      {{- end }}
       {{- end }}
       {{- with .Values.deployment.tolerations }}
       tolerations:

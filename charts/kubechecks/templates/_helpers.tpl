@@ -83,3 +83,44 @@ carry the variable twice.
   value: {{ printf "%ds" (max 1 (sub $grace 5)) | quote }}
 {{- end }}
 {{- end }}
+
+{{/*
+The value the user gives a kubechecks env var in configMap.env, secrets.env or
+deployment.env, or "" when it is unset. Call with (list $ "NAME").
+*/}}
+{{- define "kubechecks.userEnv" -}}
+{{- $root := index . 0 -}}
+{{- $name := index . 1 -}}
+{{- $value := "" -}}
+{{- with $root.Values.configMap.env }}{{ $value = get . $name | toString }}{{ end -}}
+{{- with $root.Values.secrets.env }}{{ if hasKey . $name }}{{ $value = get . $name | toString }}{{ end }}{{ end -}}
+{{- range $root.Values.deployment.env }}{{ if and (eq .name $name) (hasKey . "value") }}{{ $value = .value | toString }}{{ end }}{{ end -}}
+{{- $value -}}
+{{- end }}
+
+{{/*
+"true" when the Deployment can run more than one pod.
+*/}}
+{{- define "kubechecks.multiReplica" -}}
+{{- if or (gt (int .Values.deployment.replicaCount) 1) .Values.autoscaling.create }}true{{ end -}}
+{{- end }}
+
+{{/*
+"true" when leader election is on: as set in leaderElection.enabled, or, when
+that is unset, with more than one replica and a startup task that must run
+once (the catch-up or webhook registration). With leaderElection.enabled
+unset, a KUBECHECKS_LEADER_ELECTION the user sets decides.
+*/}}
+{{- define "kubechecks.leaderElection" -}}
+{{- $set := .Values.leaderElection.enabled -}}
+{{- $userSet := include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION") | lower -}}
+{{- if kindIs "bool" $set -}}
+{{- if $set }}true{{ end -}}
+{{- else if $userSet -}}
+{{- if eq $userSet "true" }}true{{ end -}}
+{{- else if include "kubechecks.multiReplica" . -}}
+{{- $catchup := include "kubechecks.userEnv" (list . "KUBECHECKS_CATCHUP_REPOS") | trim -}}
+{{- $webhooks := include "kubechecks.userEnv" (list . "KUBECHECKS_ENSURE_WEBHOOKS") | lower -}}
+{{- if or $catchup (eq $webhooks "true") }}true{{ end -}}
+{{- end -}}
+{{- end }}
