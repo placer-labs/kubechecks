@@ -78,3 +78,64 @@ func TestShutdownSettlesAIPlaceholder(t *testing.T) {
 	}
 	assert.ErrorIs(t, ce.settle(cancelledBy(pkg.ErrShuttingDown), context.Canceled), context.Canceled)
 }
+
+// slowAggregator aggregates until ctx is done, like an LLM call that outlasts
+// the check's deadline.
+type slowAggregator struct{ AIReviewChecker }
+
+func (slowAggregator) AggregateReviews(ctx context.Context, _ map[string]string) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// The deadline can pass while the AI reviews aggregate. The check then still
+// counts as timed out: the results are posted with the note, and the status
+// is an error.
+func TestPublishWhenDeadlinePassesDuringAggregation(t *testing.T) {
+	var calls []string
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().MaxCommentLength().Return(65000)
+	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
+	hasNote := func(chunks []string) bool { return len(chunks) == 1 && strings.Contains(chunks[0], "timed out") }
+	client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.MatchedBy(hasNote)).
+		Run(func(mock.Arguments) { calls = append(calls, "comment") }).Return(nil).Once()
+	client.On("UpdateMessage", liveCtx(), mock.Anything, 43, mock.MatchedBy(hasNote)).
+		Run(func(mock.Arguments) { calls = append(calls, "ai comment") }).Return(nil).Once()
+	client.On("CommitStatus", liveCtx(), mock.Anything, pkg.StateError).
+		Run(func(mock.Arguments) { calls = append(calls, "status") }).Return(nil).Once()
+
+	ce := &CheckEvent{
+		logger:          zerolog.Nop(),
+		pullRequest:     vcs.PullRequest{SHA: "abc"},
+		ctr:             container.Container{VcsClient: client, Config: config.ServerConfig{EnableAIReview: true}},
+		vcsNote:         msg.NewMessage("repo", 1, 42, client),
+		aiNote:          &msg.Message{NoteID: 43},
+		aiReviewChecker: slowAggregator{},
+		aiReviewResults: []aiReviewAppResult{{AppName: "a"}, {AppName: "b"}},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	require.ErrorIs(t, ce.publish(ctx, time.Now()), context.DeadlineExceeded)
+	// the status goes first: a shutdown can't stop this report, and the pod
+	// may exit before the comments are done
+	assert.Equal(t, []string{"status", "comment", "ai comment"}, calls)
+}
+
+// A queue cancel (a newer commit, or shutdown) still stops publishing.
+func TestReportContextStopsOnQueueCancel(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	reportCtx, stop := reportContext(ctx, false)
+	defer stop()
+	require.NoError(t, reportCtx.Err())
+	cancel(pkg.ErrCheckSuperseded)
+	assert.Eventually(t, func() bool { return reportCtx.Err() != nil }, time.Second, time.Millisecond)
+
+	deadlineCtx, cancelDeadline := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancelDeadline()
+	<-deadlineCtx.Done()
+	reportCtx, stop = reportContext(deadlineCtx, true)
+	defer stop()
+	time.Sleep(10 * time.Millisecond)
+	assert.NoError(t, reportCtx.Err(), "a timed-out check still gets to report")
+}
