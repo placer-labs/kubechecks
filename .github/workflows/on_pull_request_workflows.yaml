@@ -29,7 +29,7 @@ jobs:
           cache: false
 
       - name: Run zizmor
-        run: pipx run --spec zizmor==1.31.1 zizmor --offline --format=github .github/workflows
+        run: pipx run --spec "zizmor==${ZIZMOR_TOOL_VERSION}" zizmor --offline --format=github .github/workflows
 
       - name: Run actionlint
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+        run: go run "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_TOOL_VERSION}"
