@@ -219,3 +219,29 @@ func TestArchiveLinkRefusedAppToken(t *testing.T) {
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, http.StatusUnauthorized, statusErr.StatusCode)
 }
+
+// A relative Location is resolved against the API host; no link at all is
+// an error, not an empty URL.
+func TestArchiveLinkRelativeOrMissingLocation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v3/repos/org/repo/zipball/relative", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/_codeload/org/repo/zip/relative?token=sig")
+		w.WriteHeader(http.StatusFound)
+	})
+	mux.HandleFunc("GET /api/v3/repos/org/repo/zipball/none", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, err := CreateGithubClient(t.Context(), config.ServerConfig{
+		VcsToken: "t", VcsUsername: "bot", VcsEmail: "bot@example.com", VcsBaseUrl: srv.URL, VcsUploadUrl: srv.URL,
+	})
+	require.NoError(t, err)
+
+	link, err := c.archiveLink(t.Context(), "org", "repo", "relative")
+	require.NoError(t, err)
+	assert.Equal(t, srv.URL+"/_codeload/org/repo/zip/relative?token=sig", link.URL)
+
+	_, err = c.archiveLink(t.Context(), "org", "repo", "none")
+	require.Error(t, err)
+}

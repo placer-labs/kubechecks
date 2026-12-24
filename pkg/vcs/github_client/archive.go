@@ -164,6 +164,17 @@ func (c *Client) archiveLink(ctx context.Context, owner, repo, sha string) (vcs.
 		}
 		return vcs.ArchiveLink{}, err
 	}
+	if u == nil || u.String() == "" {
+		return vcs.ArchiveLink{}, errors.New("GitHub answered the archive request without a download link")
+	}
+	// The Location may be relative (some proxies, GitHub Enterprise setups);
+	// resolve it against the request that got it.
+	if resp != nil && resp.Response != nil && resp.Request != nil && resp.Request.URL != nil {
+		u = resp.Request.URL.ResolveReference(u)
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return vcs.ArchiveLink{}, fmt.Errorf("GitHub answered the archive request with an unusable download link (%q)", u.String())
+	}
 	return vcs.ArchiveLink{URL: u.String(), Signed: true}, nil
 }
 
