@@ -372,13 +372,25 @@ func (ce *CheckEvent) settle(ctx context.Context, err error) error {
 	return err
 }
 
+const timedOutNote = "⚠️ **This check timed out**, so apps that had not finished are missing or incomplete. " +
+	"Comment `%s` to run it again.\n\n"
+
+// stoppedByQueue reports whether the queue cancelled ctx because the PR has a
+// newer commit or kubechecks is shutting down. A step that then fails did so
+// because of the cancel, and settle reports it; a comment about the failure
+// itself would be wrong.
+func stoppedByQueue(ctx context.Context) bool {
+	cause := context.Cause(ctx)
+	return errors.Is(cause, pkg.ErrCheckSuperseded) || errors.Is(cause, pkg.ErrShuttingDown)
+}
+
 // shutdownReportTimeout bounds reporting a check cancelled by shutdown. It
 // stays well under queue.DefaultCancelGrace, which also covers unwinding.
 const shutdownReportTimeout = 4 * time.Second
 
 // reportShutdown sets an error status, then replaces the check's comment (or
-// posts one if it has none) with a request to re-run it, since the results so
-// far are incomplete. The status goes first so a slow comment update can't
+// posts one if it has none) and the AI review placeholder with a request to
+// re-run it, since the results so far are incomplete. The status goes first so a slow comment update can't
 // leave the PR pending.
 func (ce *CheckEvent) reportShutdown(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownReportTimeout)
@@ -401,6 +413,11 @@ func (ce *CheckEvent) reportShutdown(ctx context.Context) {
 	}
 	if err != nil {
 		ce.logger.Error().Err(err).Msg("failed to report the interrupted check")
+	}
+	if ce.aiNote != nil {
+		if err := ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, ce.aiNote.NoteID, []string{message}); err != nil {
+			ce.logger.Error().Err(err).Msg("failed to report the interrupted AI review")
+		}
 	}
 }
 
@@ -450,6 +467,9 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	// Validate PR can be processed in archive mode (check for conflicts)
 	if err = ce.ctr.ArchiveManager.ValidatePullRequest(ctx, ce.pullRequest); err != nil {
+		if stoppedByQueue(ctx) {
+			return fmt.Errorf("failed to validate pull request for archive processing: %w", err)
+		}
 		ce.logger.Error().Caller().Err(err).Msg("Can not proceed with the download, PR/MR is not ready. (e.g. conflict, draft)")
 		if postErr := ce.ctr.ArchiveManager.PostConflictMessage(ctx, ce.pullRequest); postErr != nil {
 			ce.logger.Error().Caller().Err(postErr).Msg("failed to post conflict message")
@@ -464,8 +484,10 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		// (e.g. DownloadArchive timeout, unrecognized URL format). Those fall through
 		// to the generic "transient error" message, which is acceptable for the timeout
 		// case (user can retry) but misleading for permanent URL parse failures (rare).
-		if postErr := ce.ctr.ArchiveManager.PostArchiveErrorMessage(ctx, ce.pullRequest, err); postErr != nil {
-			ce.logger.Error().Caller().Err(postErr).Msg("failed to post archive error message")
+		if !stoppedByQueue(ctx) {
+			if postErr := ce.ctr.ArchiveManager.PostArchiveErrorMessage(ctx, ce.pullRequest, err); postErr != nil {
+				ce.logger.Error().Caller().Err(postErr).Msg("failed to post archive error message")
+			}
 		}
 		return fmt.Errorf("failed to download archive: %w", err)
 	}
@@ -589,6 +611,58 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	ce.logger.Info().Msg("Finished")
 
+	return ce.publish(ctx, start)
+}
+
+// timeoutReportTimeout bounds posting the results of a check that timed out.
+// It stays under queue.DefaultCancelGrace: a shutdown can't cancel this
+// report, so the pod may exit while it runs.
+const timeoutReportTimeout = 6 * time.Second
+
+// publish writes the results into the check's comment and the AI review
+// comment, and sets the commit status. If the check timed out, it still
+// posts what finished, with a note, and the status is at least an error: a
+// comment left at "running" would hide the results that did come in.
+func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
+	// A check timed out when its apps didn't finish in time. Aggregating the
+	// AI reviews below can still run past the deadline (it then falls back
+	// to the raw reviews), which doesn't make the results incomplete.
+	timedOut := ctx.Err() != nil && !stoppedByQueue(ctx)
+	if stoppedByQueue(ctx) {
+		// A newer commit or shutdown: settle reports it, this check posts nothing.
+		return fmt.Errorf("check stopped before publishing: %w", context.Cause(ctx))
+	}
+
+	var (
+		aiComment   string
+		aiState     pkg.CommitState
+		suggestions []vcs.ReviewSuggestion
+	)
+	if ce.aiNote != nil {
+		aiComment, aiState, suggestions = ce.buildAIReviewComment(ctx)
+	}
+
+	reportCtx, cancel := reportContext(ctx, timedOut)
+	defer cancel()
+	note := ""
+	if timedOut {
+		note = fmt.Sprintf(timedOutNote, ce.ctr.Config.ReplanCommentMessage)
+	}
+
+	worstStatus := ce.vcsNote.WorstState()
+	if ce.aiNote != nil {
+		// Factor AI review state into overall commit status
+		worstStatus = pkg.WorstState(worstStatus, pkg.BestState(aiState, ce.ctr.Config.WorstAIReviewState))
+	}
+	if timedOut {
+		worstStatus = pkg.WorstState(worstStatus, pkg.StateError)
+		// The status goes first, on half the time: the comments can be slow,
+		// and nothing sets the status after this if the pod exits meanwhile.
+		statusCtx, cancelStatus := context.WithTimeout(reportCtx, timeoutReportTimeout/2)
+		ce.CommitStatus(statusCtx, worstStatus)
+		cancelStatus()
+	}
+
 	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{
 		Start:         start,
 		CommitSHA:     ce.pullRequest.SHA,
@@ -599,43 +673,79 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		TotalChecked:  int(ce.appsSent),
 		MaxLength:     ce.ctr.VcsClient.MaxCommentLength(),
 		MaxComments:   ce.ctr.Config.MaxCommentsPerCheck,
+		Note:          note,
 	})
 
 	// returned once the commit status is set, the checks did run
-	postErr := ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
+	postErr := ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
 
-	worstStatus := ce.vcsNote.WorstState()
-
-	// Update the AI review comment with aggregated results
 	if ce.aiNote != nil {
-		aiComment, aiWorstState, suggestions := ce.buildAIReviewComment(ctx)
+		if note != "" {
+			aiComment += "\n\n" + note
+		}
 		if maxLen := ce.ctr.VcsClient.MaxCommentLength(); len(aiComment) > maxLen {
 			ce.logger.Warn().Int("original_length", len(aiComment)).Msg("trimming AI review comment size")
 			aiComment = msg.CutAtRune(aiComment, maxLen)
 		}
-		if err = ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, ce.aiNote.NoteID, []string{aiComment}); err != nil {
+		if err := ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.aiNote.NoteID, []string{aiComment}); err != nil {
 			ce.logger.Error().Caller().Err(err).Msg("failed to update AI review comment")
 		}
 		// Post code suggestions as a separate review with inline comments
 		if len(suggestions) > 0 {
 			if !ce.ctr.Config.AIReviewPostSuggestions {
 				ce.logger.Info().Int("count", len(suggestions)).Msg("AI review inline suggestions suppressed by config (ai-review-post-suggestions=false)")
-			} else if err := ce.ctr.VcsClient.PostReviewSuggestions(ctx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s AI Suggestion Report ##", ce.ctr.Config.Identifier), suggestions); err != nil {
+			} else if err := ce.ctr.VcsClient.PostReviewSuggestions(reportCtx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s AI Suggestion Report ##", ce.ctr.Config.Identifier), suggestions); err != nil {
 				ce.logger.Error().Caller().Err(err).Msg("failed to post AI review suggestions")
 			}
 		}
-		// Factor AI review state into overall commit status
-		cappedAIState := pkg.BestState(aiWorstState, ce.ctr.Config.WorstAIReviewState)
-		worstStatus = pkg.WorstState(worstStatus, cappedAIState)
 	}
 
-	ce.CommitStatus(ctx, worstStatus)
+	if !timedOut {
+		ce.CommitStatus(reportCtx, worstStatus)
+	}
 
 	if postErr != nil {
 		return fmt.Errorf("failed to push comment: %w", postErr)
 	}
-
+	if timedOut {
+		return fmt.Errorf("check timed out: %w", ctx.Err())
+	}
 	return nil
+}
+
+// reportContext is what publish posts on. It outlives the check's deadline:
+// a check that timed out gets timeoutReportTimeout to report, and one that
+// finished in time keeps that long past its deadline, so its posts aren't cut
+// off half way. A cancel by the queue (a newer commit, or shutdown) still
+// stops it.
+func reportContext(ctx context.Context, timedOut bool) (context.Context, context.CancelFunc) {
+	base := context.WithoutCancel(ctx)
+	var (
+		reportCtx context.Context
+		cancel    context.CancelFunc
+	)
+	deadline, hasDeadline := ctx.Deadline()
+	switch {
+	case timedOut:
+		reportCtx, cancel = context.WithTimeout(base, timeoutReportTimeout)
+	case hasDeadline:
+		reportCtx, cancel = context.WithDeadline(base, deadline.Add(timeoutReportTimeout))
+	default:
+		reportCtx, cancel = context.WithCancel(base)
+	}
+	if stoppedByQueue(ctx) {
+		// AfterFunc would cancel only later, from a goroutine of its own.
+		cancel()
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if stoppedByQueue(ctx) {
+			cancel()
+		}
+	})
+	return reportCtx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func (ce *CheckEvent) removeApp(app v1alpha1.Application) {

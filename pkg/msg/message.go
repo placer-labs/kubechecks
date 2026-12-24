@@ -502,6 +502,8 @@ type CommentOptions struct {
 	MaxLength int
 	// MaxComments is how many comments the report may take, pkg.MaxCommentsPerCheck at most
 	MaxComments int
+	// Note, if set, goes right before the footer, e.g. to say the check timed out
+	Note string
 }
 
 // BuildComment iterates the map of all apps in this message, building the final comment from their current state.
@@ -520,7 +522,7 @@ func (m *Message) BuildComment(ctx context.Context, opts CommentOptions) []strin
 		MaxLength:  opts.MaxLength,
 		MaxChunks:  opts.MaxComments,
 		Identifier: opts.Identifier,
-		Footer:     m.buildFooter(opts.Start, opts.CommitSHA, opts.LabelFilter, opts.ShowDebugInfo, opts.AppsChecked, opts.TotalChecked),
+		Footer:     opts.Note + m.buildFooter(opts.Start, opts.CommitSHA, opts.LabelFilter, opts.ShowDebugInfo, opts.AppsChecked, opts.TotalChecked),
 	}
 
 	// assume that we can fit into single comment

@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -68,11 +69,14 @@ func TestNewCommitCancelsRunningCheck(t *testing.T) {
 	})
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
-	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
 	assert.Equal(t, "one", (<-started).SHA)
 
-	require.NoError(t, qm.Enqueue(context.Background(), prAt("two")))
-	require.NoError(t, qm.Enqueue(context.Background(), prAt("three")))
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "three")))
 	require.ErrorIs(t, <-causes, pkg.ErrCheckSuperseded)
 	close(finish)
 
@@ -320,5 +324,184 @@ func TestRejectedCommitDoesNotCancelRunningCheck(t *testing.T) {
 	case err := <-causes:
 		t.Fatalf("running check was cancelled: %v", err)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func prWithClient(client vcs.Client, sha string) EnqueueParams {
+	p := prAt(sha)
+	p.Container = container.Container{VcsClient: client}
+	return p
+}
+
+// A late or redelivered event for an older commit must not cancel the check
+// of the PR's real head, which would then never set a status.
+func TestLateOlderCommitDoesNotCancelHeadCheck(t *testing.T) {
+	started := make(chan vcs.PullRequest, 2)
+	causes := make(chan error, 2)
+	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("two", nil)
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
+	assert.Equal(t, "two", (<-started).SHA)
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
+
+	select {
+	case err := <-causes:
+		t.Fatalf("head check was cancelled: %v", err)
+	case pr := <-started:
+		t.Fatalf("older commit %s was checked", pr.SHA)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A force-push back to an earlier commit (one, two, back to one) makes that
+// commit the head again, so it supersedes the running check.
+func TestForcePushBackSupersedes(t *testing.T) {
+	started := make(chan vcs.PullRequest, 3)
+	causes := make(chan error, 3)
+	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("one", nil)
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
+	assert.Equal(t, "two", (<-started).SHA)
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
+	require.ErrorIs(t, <-causes, pkg.ErrCheckSuperseded)
+
+	select {
+	case pr := <-started:
+		assert.Equal(t, "one", pr.SHA)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the head commit was never checked")
+	}
+}
+
+// When the head can't be read, nothing is cancelled or skipped: the new
+// commit waits for the running check, and is then checked.
+func TestHeadLookupFailureStopsNothing(t *testing.T) {
+	started := make(chan vcs.PullRequest, 2)
+	release := make(chan struct{})
+	qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		started <- pr
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			t.Errorf("check for %s was cancelled: %v", pr.SHA, context.Cause(ctx))
+			return ctx.Err()
+		}
+	})
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("", errors.New("api down"))
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
+	assert.Equal(t, "one", (<-started).SHA)
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
+	// let supersedeIfHead give up
+	time.Sleep(supersedeReads*supersedeReadInterval + 500*time.Millisecond)
+	close(release)
+
+	select {
+	case pr := <-started:
+		assert.Equal(t, "two", pr.SHA)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the new commit was never checked")
+	}
+}
+
+// One out-of-date head read must not leave a real push unchecked: the head
+// is read again, and the push supersedes the running check once it shows.
+func TestLaggingHeadReadDoesNotDropNewPush(t *testing.T) {
+	started := make(chan vcs.PullRequest, 2)
+	causes := make(chan error, 2)
+	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("two", nil).Once()
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
+	assert.Equal(t, "two", (<-started).SHA)
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "three")))
+	select {
+	case err := <-causes:
+		require.ErrorIs(t, err, pkg.ErrCheckSuperseded)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the running check was never superseded")
+	}
+
+	select {
+	case pr := <-started:
+		assert.Equal(t, "three", pr.SHA)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the new push was never checked")
+	}
+}
+
+// A late event for an older commit, queued after the head's, must not make
+// the worker skip the head: it is the head the read names, not the commit
+// queued last.
+func TestLateEventQueuedAfterTheHeadDoesNotSkipIt(t *testing.T) {
+	started := make(chan vcs.PullRequest, 3)
+	causes := make(chan error, 3)
+	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
+	assert.Equal(t, "one", (<-started).SHA)
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "three")))
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
+	require.ErrorIs(t, <-causes, pkg.ErrCheckSuperseded)
+
+	select {
+	case pr := <-started:
+		assert.Equal(t, "three", pr.SHA)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the head commit was skipped")
+	}
+}
+
+// supersedeIfHead cancels only the run it was started for, only while its
+// request still waits, and not once the queue is shutting down.
+func TestSupersedeIfHeadCancelsOnlyItsRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		run      uint64 // the run now in rq.running, the goroutine was started for run 1
+		pickedUp bool
+		shutdown bool
+		want     bool
+	}{
+		"its run, request waiting":             {run: 1, want: true},
+		"a later run of the same commit":       {run: 2},
+		"request already begun or skipped":     {run: 1, pickedUp: true},
+		"queue shutting down, request dropped": {run: 1, shutdown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := vcsmocks.NewMockClient(t)
+			client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("B", nil).Maybe()
+			cancelled := false
+			rq := &RepoQueue{
+				rootCtx: context.Background(),
+				done:    make(chan struct{}),
+				running: map[int]runningCheck{7: {sha: "A", run: tc.run, cancel: func(error) { cancelled = true }}},
+			}
+			if tc.shutdown {
+				close(rq.done)
+			}
+			request := &CheckRequest{PullRequest: prAt("B").PullRequest, Container: container.Container{VcsClient: client}, pickedUp: tc.pickedUp}
+
+			rq.supersedeIfHead(request, 1)
+			assert.Equal(t, tc.want, cancelled)
+		})
 	}
 }

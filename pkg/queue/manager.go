@@ -43,6 +43,8 @@ type CheckRequest struct {
 	Processors      []checks.ProcessorEntry
 	AIReviewChecker AIReviewChecker
 	Timestamp       time.Time
+
+	pickedUp bool // set under RepoQueue.mu once the worker begins or skips it
 }
 
 // RepoQueue manages a queue of check requests for a single repository
@@ -60,6 +62,7 @@ type RepoQueue struct {
 
 	latest  map[int]latestCommit
 	running map[int]runningCheck
+	runs    uint64 // numbers the entries of running
 }
 
 // latestCommit is the commit to check for a PR, and what asked for it.
@@ -70,6 +73,7 @@ type latestCommit struct {
 
 type runningCheck struct {
 	sha    string
+	run    uint64 // tells one run from the next, even of the same commit
 	cancel context.CancelCauseFunc
 }
 
@@ -347,7 +351,7 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 		Dur("queued_for", time.Since(request.Timestamp)).
 		Msg("worker processing request")
 
-	ctx, ok := rq.begin(request.PullRequest)
+	ctx, ok := rq.begin(request, rq.headIfBehind(request))
 	if !ok {
 		log.Info().
 			Str("repo", request.PullRequest.CloneURL).
@@ -395,7 +399,8 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 }
 
 // offer queues request, recording its commit as the one to check for the PR
-// and cancelling a running check for an older commit. It does neither when
+// and, once a head read names its commit, cancelling the running check for
+// another commit (see supersedeIfHead). It does neither when
 // the queue is full.
 //
 // It reports a duplicate, changing nothing, when request is for the same
@@ -420,7 +425,7 @@ func (rq *RepoQueue) offer(request *CheckRequest) (sent, duplicate bool) {
 	}
 	rq.latest[pr.CheckID] = latestCommit{sha: pr.SHA, trigger: pr.Trigger}
 	if r, ok := rq.running[pr.CheckID]; ok && r.sha != pr.SHA {
-		r.cancel(pkg.ErrCheckSuperseded)
+		go rq.supersedeIfHead(request, r.run)
 	}
 	return true, false
 }
@@ -432,14 +437,106 @@ func sameOpening(a, b vcs.Trigger) bool {
 	return (a == vcs.TriggerLabel || b == vcs.TriggerLabel) && isOpening(a) && isOpening(b)
 }
 
-func (rq *RepoQueue) begin(pr vcs.PullRequest) (context.Context, bool) {
+// Events can arrive late or be redelivered, so the last one to arrive isn't
+// always for the newest commit. The queue never drops an event on arrival,
+// and reads the PR head (outside the webhook handler) before it stops a
+// check or skips one:
+//
+//   - A running check for another commit is cancelled only once a head read
+//     names the new event's commit (supersedeIfHead).
+//   - A queued request is skipped only when a head read names the commit
+//     the PR has queued after it (begin).
+//
+// When the head can't be read, or a read is out of date, nothing is stopped
+// or skipped: a check runs that didn't need to, and isn't posted if its
+// commit isn't the head when it finishes, but every push is checked.
+
+// headLookupTimeout bounds one read of the PR head.
+const headLookupTimeout = 5 * time.Second
+
+// supersedeReads and supersedeReadInterval are how often supersedeIfHead reads
+// the PR head, in case the first read predates the push.
+const (
+	supersedeReads        = 3
+	supersedeReadInterval = time.Second
+)
+
+// lookupHead returns the PR's head commit, or "" when it can't be read.
+func lookupHead(ctx context.Context, request *CheckRequest) string {
+	client := request.Container.VcsClient
+	if client == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, headLookupTimeout)
+	defer cancel()
+	head, err := client.GetPullRequestHeadSHA(ctx, request.PullRequest)
+	if err != nil {
+		log.Warn().Err(err).
+			Str("repo", request.PullRequest.CloneURL).
+			Int("check_id", request.PullRequest.CheckID).
+			Msg("could not read the PR head")
+		return ""
+	}
+	return head
+}
+
+// supersedeIfHead cancels run, the PR's check running when request was
+// queued, once a head read names request's commit. It cancels nothing once
+// that run has ended, once the worker has picked request up (begun or
+// skipped it), or once the queue is shutting down (request was then dropped,
+// and run should finish). Otherwise request waits its turn.
+func (rq *RepoQueue) supersedeIfHead(request *CheckRequest, run uint64) {
+	pr := request.PullRequest
+	for i := range supersedeReads {
+		if i > 0 {
+			select {
+			case <-time.After(supersedeReadInterval):
+			case <-rq.rootCtx.Done():
+				return
+			}
+		}
+		if lookupHead(rq.rootCtx, request) != pr.SHA {
+			continue
+		}
+		rq.mu.Lock()
+		defer rq.mu.Unlock()
+		select {
+		case <-rq.done:
+			return
+		default:
+		}
+		if r, ok := rq.running[pr.CheckID]; ok && r.run == run && !request.pickedUp {
+			r.cancel(pkg.ErrCheckSuperseded)
+		}
+		return
+	}
+}
+
+// headIfBehind returns the PR head when the PR has a newer request queued
+// than request, or "".
+func (rq *RepoQueue) headIfBehind(request *CheckRequest) string {
+	rq.mu.Lock()
+	latest, ok := rq.latest[request.PullRequest.CheckID]
+	rq.mu.Unlock()
+	if !ok || latest.sha == request.PullRequest.SHA {
+		return ""
+	}
+	return lookupHead(rq.rootCtx, request)
+}
+
+// begin records request's check as running, unless head, the PR's head as
+// read by headIfBehind, is the commit the PR has queued after it.
+func (rq *RepoQueue) begin(request *CheckRequest, head string) (context.Context, bool) {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	if latest, ok := rq.latest[pr.CheckID]; ok && latest.sha != pr.SHA {
+	request.pickedUp = true
+	pr := request.PullRequest
+	if latest, ok := rq.latest[pr.CheckID]; ok && latest.sha != pr.SHA && latest.sha == head {
 		return nil, false
 	}
 	ctx, cancel := context.WithCancelCause(rq.rootCtx)
-	rq.running[pr.CheckID] = runningCheck{sha: pr.SHA, cancel: cancel}
+	rq.runs++
+	rq.running[pr.CheckID] = runningCheck{sha: pr.SHA, run: rq.runs, cancel: cancel}
 	return ctx, true
 }
 
