@@ -79,7 +79,7 @@ func ListChartFilesTool(cache *helmchart.Cache, chartSources []ChartSource) aire
 				return fmt.Sprintf("Failed to download chart %s@%s: %s", params.Chart, params.Version, err), nil
 			}
 
-			files, err := cache.ListFiles(params.Chart, params.Version)
+			files, err := cache.ListFiles(repoURL, params.Chart, params.Version)
 			if err != nil {
 				return "", fmt.Errorf("failed to list chart files: %w", err)
 			}
@@ -118,7 +118,7 @@ func ReadChartFileTool(cache *helmchart.Cache, chartSources []ChartSource) airev
 				return fmt.Sprintf("Failed to download chart %s@%s: %s", params.Chart, params.Version, err), nil
 			}
 
-			content, err := cache.ReadFile(params.Chart, params.Version, params.Path)
+			content, err := cache.ReadFile(repoURL, params.Chart, params.Version, params.Path)
 			if err != nil {
 				return fmt.Sprintf("File not found: %s", err), nil
 			}

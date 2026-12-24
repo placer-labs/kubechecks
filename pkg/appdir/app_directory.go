@@ -61,8 +61,9 @@ func (d *AppDirectory) Union(other *AppDirectory) *AppDirectory {
 //
 // changeList: a slice of strings representing the paths of modified files.
 // targetBranch: the branch name to compare against the target revision of the applications.
+// defaultBranch: the repository's default branch, which sources at HEAD follow; may be empty.
 // e.g. changeList = ["path/to/file1", "path/to/file2"]
-func (d *AppDirectory) FindAppsBasedOnChangeList(changeList []string, targetBranch string) []v1alpha1.Application {
+func (d *AppDirectory) FindAppsBasedOnChangeList(changeList []string, targetBranch, defaultBranch string) []v1alpha1.Application {
 	log.Debug().Caller().Msgf("checking %d changes", len(changeList))
 
 	appsSet := make(map[string]struct{})
@@ -97,7 +98,7 @@ func (d *AppDirectory) FindAppsBasedOnChangeList(changeList []string, targetBran
 			continue
 		}
 
-		if !shouldInclude(app, targetBranch) {
+		if !shouldInclude(app, targetBranch, defaultBranch) {
 			log.Debug().Caller().
 				Msgf("target revision of %s is %s and does not match '%s'", appName, getTargetRevision(app), targetBranch)
 			continue
@@ -140,11 +141,10 @@ func getTargetRevision(app v1alpha1.Application) string {
 	return app.Spec.GetSource().TargetRevision
 }
 
-func getSourcePath(app v1alpha1.Application) string {
-	return app.Spec.GetSource().Path
-}
-
-func shouldInclude(app v1alpha1.Application, targetBranch string) bool {
+// shouldInclude reports whether a pull request into targetBranch can affect
+// app. A source at HEAD follows the repository's default branch; when that is
+// not known, main and master are taken as default.
+func shouldInclude(app v1alpha1.Application, targetBranch, defaultBranch string) bool {
 	// Consider every source: a multi-source Application whose values live in a
 	// git source (targetRevision=<branch>) must be included even when the first
 	// source is a versioned Helm chart (targetRevision=<chart version>).
@@ -158,14 +158,19 @@ func shouldInclude(app v1alpha1.Application, targetBranch string) bool {
 		if targetRevision == targetBranch {
 			return true
 		}
-		if targetRevision == "HEAD" {
-			if targetBranch == "main" || targetBranch == "master" {
-				return true
-			}
+		if targetRevision == "HEAD" && isDefaultBranch(targetBranch, defaultBranch) {
+			return true
 		}
 	}
 
 	return false
+}
+
+func isDefaultBranch(branch, defaultBranch string) bool {
+	if defaultBranch != "" {
+		return branch == defaultBranch
+	}
+	return branch == "main" || branch == "master"
 }
 
 func (d *AppDirectory) GetApps(filter func(stub v1alpha1.Application) bool) []v1alpha1.Application {
@@ -240,22 +245,21 @@ func (d *AppDirectory) RemoveApp(app v1alpha1.Application) {
 	// remove app from appsMap
 	delete(d.appsMap, app.Name)
 
-	// Clean up app from appDirs
-	sourcePath := getSourcePath(app)
-	d.appDirs[sourcePath] = removeFromSlice[string](d.appDirs[sourcePath], app.Name, func(a, b string) bool { return a == b })
+	// Clean up every source's dirs and files, as AddApp added them
+	same := func(a, b string) bool { return a == b }
+	for _, src := range getSources(app) {
+		d.appDirs[src.Path] = removeFromSlice[string](d.appDirs[src.Path], app.Name, same)
 
-	// Clean up app from appFiles
-	src := app.Spec.GetSource()
-	srcPath := src.Path
-	if helm := src.Helm; helm != nil {
-		for _, param := range helm.FileParameters {
-			path := filepath.Join(srcPath, param.Path)
-			d.appFiles[path] = removeFromSlice[string](d.appFiles[path], app.Name, func(a, b string) bool { return a == b })
-		}
+		if helm := src.Helm; helm != nil {
+			for _, param := range helm.FileParameters {
+				path := filepath.Join(src.Path, param.Path)
+				d.appFiles[path] = removeFromSlice[string](d.appFiles[path], app.Name, same)
+			}
 
-		for _, valueFilePath := range helm.ValueFiles {
-			path := filepath.Join(srcPath, valueFilePath)
-			d.appFiles[path] = removeFromSlice[string](d.appFiles[path], app.Name, func(a, b string) bool { return a == b })
+			for _, valueFilePath := range helm.ValueFiles {
+				path := filepath.Join(src.Path, valueFilePath)
+				d.appFiles[path] = removeFromSlice[string](d.appFiles[path], app.Name, same)
+			}
 		}
 	}
 }

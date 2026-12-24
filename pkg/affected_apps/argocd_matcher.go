@@ -12,9 +12,12 @@ import (
 type ArgocdMatcher struct {
 	appsDirectory    *appdir.AppDirectory
 	appSetsDirectory *appdir.AppSetDirectory
+	defaultBranch    string
 }
 
-func NewArgocdMatcher(vcsToArgoMap appdir.VcsToArgoMap, repo *git.Repo) (*ArgocdMatcher, error) {
+// NewArgocdMatcher builds a matcher for repo, whose default branch, which
+// sources at HEAD follow, is defaultBranch (empty if unknown).
+func NewArgocdMatcher(vcsToArgoMap appdir.VcsToArgoMap, repo *git.Repo, defaultBranch string) (*ArgocdMatcher, error) {
 	repoApps := getArgocdApps(vcsToArgoMap, repo)
 	kustomizeAppFiles := getKustomizeApps(vcsToArgoMap, repo, repo.Directory)
 
@@ -29,6 +32,7 @@ func NewArgocdMatcher(vcsToArgoMap appdir.VcsToArgoMap, repo *git.Repo) (*Argocd
 	return &ArgocdMatcher{
 		appsDirectory:    appDirectory,
 		appSetsDirectory: appSetDirectory,
+		defaultBranch:    defaultBranch,
 	}, nil
 }
 
@@ -80,7 +84,7 @@ func (a *ArgocdMatcher) AffectedApps(_ context.Context, changeList []string, tar
 		return AffectedItems{}, nil
 	}
 
-	appsSlice := a.appsDirectory.FindAppsBasedOnChangeList(changeList, targetBranch)
+	appsSlice := a.appsDirectory.FindAppsBasedOnChangeList(changeList, targetBranch, a.defaultBranch)
 	appSetsSlice := a.appSetsDirectory.FindAppSetsBasedOnChangeList(changeList, repo)
 
 	// and return both apps and appSets

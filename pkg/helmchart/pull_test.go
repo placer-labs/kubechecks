@@ -54,13 +54,15 @@ func digestOf(b []byte) string {
 	return godigest.FromBytes(b).String()
 }
 
-func assertPulledChart(t *testing.T, cache *Cache, dir, name, version string) {
+func assertPulledChart(t *testing.T, cache *Cache, dir, repoURL, name, version string) {
 	t.Helper()
-	assert.Equal(t, filepath.Join(cache.cacheDir, name, version), dir)
-	files, err := cache.ListFiles(name, version)
+	want, err := cache.chartPath(repoURL, name, version)
+	require.NoError(t, err)
+	assert.Equal(t, want, dir)
+	files, err := cache.ListFiles(repoURL, name, version)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"Chart.yaml", filepath.Join("templates", "cm.yaml")}, files)
-	content, err := cache.ReadFile(name, version, "templates/cm.yaml")
+	content, err := cache.ReadFile(repoURL, name, version, "templates/cm.yaml")
 	require.NoError(t, err)
 	assert.Contains(t, content, "kind: ConfigMap")
 }
@@ -95,7 +97,7 @@ func TestCache_EnsureChart_HTTPRepo(t *testing.T) {
 
 	dir, err := cache.EnsureChart(srv.URL, "podinfo", "1.2.3")
 	require.NoError(t, err)
-	assertPulledChart(t, cache, dir, "podinfo", "1.2.3")
+	assertPulledChart(t, cache, dir, srv.URL, "podinfo", "1.2.3")
 	assert.Equal(t, 1, downloads)
 
 	// A second call is served from the cache without touching the repo.
@@ -226,7 +228,7 @@ func TestCache_EnsureChart_OCIRegistry(t *testing.T) {
 
 			dir, err := cache.EnsureChart("oci://"+host+"/charts/", "envoy", "0.4.0")
 			require.NoError(t, err)
-			assertPulledChart(t, cache, dir, "envoy", "0.4.0")
+			assertPulledChart(t, cache, dir, "oci://"+host+"/charts/", "envoy", "0.4.0")
 			assert.Positive(t, reg.served, "no authenticated registry requests")
 
 			_, err = cache.EnsureChart("oci://"+host+"/charts", "envoy", "9.9.9")

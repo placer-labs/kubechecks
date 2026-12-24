@@ -150,7 +150,7 @@ func (b *ConfigMatcher) appsFromApplicationSetForDir(ctx context.Context, dir st
 			apps = append(apps, &repo_config.ArgoCdApplicationConfig{
 				Name:              app.Name,
 				Cluster:           app.Spec.Destination.Name,
-				Path:              app.Spec.Source.Path,
+				Path:              app.Spec.GetSource().Path,
 				EnableConfTest:    appset.EnableConfTest,
 				EnableKubeConform: appset.EnableKubeConform,
 				EnableKubePug:     appset.EnableKubePug,
