@@ -129,8 +129,22 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 		req.Header.Set(key, value)
 	}
 
-	// Execute request
-	resp, err := d.httpClient.Do(req)
+	// Execute request. The credentials are for the host the link names: a
+	// redirect elsewhere (a pre-signed storage link, say) goes without them.
+	// net/http drops only a few well-known headers, and only across domains.
+	client := *d.httpClient
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if !strings.EqualFold(next.URL.Host, via[0].URL.Host) {
+			for key := range authHeaders {
+				next.Header.Del(key)
+			}
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		archiveDownloadFailed.Inc()
 		// The *url.Error carries the URL; keep a signed link's query out of logs.
