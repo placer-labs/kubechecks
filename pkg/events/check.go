@@ -670,13 +670,18 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 	// returned once the commit status is set, the checks did run
 	postErr := ce.postReport(ctx, reportCtx, start, note)
 
+	aiNoteDeleted := false
 	if ce.aiNote != nil && !timedOut && ce.silentAboutNoChanges() && !ce.hasAIReviewResults() {
 		// an empty AI review has nothing to say either, its placeholder goes the same way
 		ce.logger.Info().Msg("no AI review results and announce-no-changes is off, deleting the AI review comment")
 		if err := ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.aiNote.NoteID); err != nil {
-			ce.logger.Error().Caller().Err(err).Msg("failed to delete AI review comment")
+			// a placeholder left behind would say the review is still running
+			ce.logger.Warn().Caller().Err(err).Msg("failed to delete AI review comment, updating it instead")
+		} else {
+			aiNoteDeleted = true
 		}
-	} else if ce.aiNote != nil {
+	}
+	if ce.aiNote != nil && !aiNoteDeleted {
 		if note != "" {
 			aiComment += "\n\n" + note
 		}
@@ -726,11 +731,18 @@ func (ce *CheckEvent) hasAIReviewResults() bool {
 // announce-no-changes off and nothing to report it deletes the placeholder
 // instead, unless the check timed out: then the note is the news.
 func (ce *CheckEvent) postReport(ctx, reportCtx context.Context, start time.Time, note string) error {
-	if note == "" && ce.silentAboutNoChanges() && !ce.vcsNote.HasChanges() {
+	// A failing check keeps the comment even when no app renders a section,
+	// so a failed status always links to something.
+	if note == "" && ce.silentAboutNoChanges() && !ce.vcsNote.HasChanges() && ce.vcsNote.WorstState() <= pkg.StateSuccess {
 		ce.logger.Info().Msg("nothing to report and announce-no-changes is off, deleting the report comment")
-		// the status must not link to a comment that is gone
-		ce.pullRequest.ReportURL = ""
-		return ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID)
+		err := ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID)
+		if err == nil {
+			// the status must not link to a comment that is gone
+			ce.pullRequest.ReportURL = ""
+			return nil
+		}
+		// a placeholder left behind would say the check is still running
+		ce.logger.Warn().Err(err).Msg("could not delete the report comment, posting the report instead")
 	}
 
 	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{

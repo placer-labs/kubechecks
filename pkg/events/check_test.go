@@ -440,6 +440,7 @@ func TestPostReport(t *testing.T) {
 		announceNoChanges bool
 		results           []msg.Result
 		wantDeleted       bool
+		deleteErr         error // the delete fails, so the report is posted instead
 		wantChunk         string
 	}{
 		{
@@ -453,6 +454,22 @@ func TestPostReport(t *testing.T) {
 			announceNoChanges: false,
 			results:           []msg.Result{{NoChangesDetected: true, Summary: "No changes"}},
 			wantDeleted:       true,
+		},
+		{
+			// the status fails, so the comment stays for it to link to
+			name:              "no changes but a failing check, not announced",
+			announceNoChanges: false,
+			results: []msg.Result{
+				{NoChangesDetected: true, Summary: "No changes"},
+				{State: pkg.StateFailure, Summary: "kubeconform failed"},
+			},
+		},
+		{
+			name:              "no changes, not announced, delete fails",
+			announceNoChanges: false,
+			results:           []msg.Result{{NoChangesDetected: true, Summary: "No changes"}},
+			wantDeleted:       true,
+			deleteErr:         errors.New("bad gateway"),
 		},
 		{
 			name:              "changes, not announced",
@@ -476,9 +493,11 @@ func TestPostReport(t *testing.T) {
 				note.AddToAppMessage(ctx, "some-app", result)
 			}
 
+			pr.ReportURL = "https://example.com/report"
 			if tt.wantDeleted {
-				vcsClient.EXPECT().DeleteMessage(ctx, pr, noteID).Return(nil).Once()
-			} else {
+				vcsClient.EXPECT().DeleteMessage(ctx, pr, noteID).Return(tt.deleteErr).Once()
+			}
+			if !tt.wantDeleted || tt.deleteErr != nil {
 				vcsClient.EXPECT().UpdateMessage(ctx, pr, noteID, mock.Anything).
 					Run(func(_ context.Context, _ vcs.PullRequest, _ int, chunks []string) {
 						require.Len(t, chunks, 1)
@@ -502,6 +521,11 @@ func TestPostReport(t *testing.T) {
 
 			require.NoError(t, ce.postReport(ctx, ctx, time.Now(), ""))
 			vcsClient.AssertExpectations(t)
+			if tt.wantDeleted && tt.deleteErr == nil {
+				assert.Empty(t, ce.pullRequest.ReportURL, "the status must not link to a deleted comment")
+			} else {
+				assert.Equal(t, "https://example.com/report", ce.pullRequest.ReportURL)
+			}
 		})
 	}
 }

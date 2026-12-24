@@ -3,6 +3,7 @@ package github_client
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -98,12 +99,24 @@ func (c *Client) isOwnComment(comment *github.IssueComment) bool {
 }
 
 func (c *Client) DeleteMessage(ctx context.Context, pr vcs.PullRequest, noteID int) error {
-	_, span := tracer.Start(ctx, "DeleteMessage")
+	ctx, span := tracer.Start(ctx, "DeleteMessage")
 	defer span.End()
+
+	ctx, cancel := context.WithTimeout(ctx, updateMessageTimeout)
+	defer cancel()
 
 	log.Debug().Caller().Msgf("Deleting comment %d from PR %d in repo %s", noteID, pr.CheckID, pr.FullName)
 
-	if _, err := c.googleClient.Issues.DeleteComment(ctx, pr.Owner, pr.Name, int64(noteID)); err != nil {
+	rc := c.commentRetry.withDefaults(3, 2*time.Second, 30*time.Second)
+	err := rc.do(ctx, "deleting comment", true, func() (*github.Response, error) {
+		resp, err := c.googleClient.Issues.DeleteComment(ctx, pr.Owner, pr.Name, int64(noteID))
+		if resp != nil && resp.StatusCode == http.StatusNotFound {
+			// already gone, for instance by an earlier attempt that failed late
+			return resp, nil
+		}
+		return resp, err
+	})
+	if err != nil {
 		telemetry.SetError(span, err, "Delete Pull Request comment")
 		return fmt.Errorf("could not delete comment from PR: %w", err)
 	}
