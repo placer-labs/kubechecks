@@ -36,6 +36,7 @@ func main() {
 		cloneURL = flag.String("clone-url", "http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git", "clone URL reported for the repository")
 		user     = flag.String("user", "kubechecks-e2e", "login reported for the API token's user")
 		branches = flag.String("branches", "multi", "comma-separated branches to create alongside main, at the same commit")
+		codeload = flag.String("codeload-host", "", "host the zipball endpoint redirects to, like codeload.github.com (default: the request's own host)")
 	)
 	flag.Parse()
 
@@ -46,6 +47,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	s.codeloadHost = *codeload
 
 	srv := &http.Server{Addr: *addr, Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

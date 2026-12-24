@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/vcs"
@@ -121,21 +122,25 @@ func TestPostArchiveErrorMessage(t *testing.T) {
 			wantMsgExcludes: []string{"kubechecks replan", "Authentication"},
 		},
 		{
-			// URL parse failure is a bug — no replan suggestion
-			name:            "urlParseError — no retry suggestion",
+			// The VCS API answered the request for a download link with a 503.
+			name:            "link request 503",
 			ctx:             func() context.Context { return context.Background() },
-			cloneErr:        &urlParseError{err: fmt.Errorf("unrecognized archive URL format: https://example.com/unknown")},
-			wantMsgContains: []string{"parse", "kubechecks logs"},
+			cloneErr:        fmt.Errorf("failed to get archive download link: %w", &vcs.StatusError{StatusCode: http.StatusServiceUnavailable, Err: errors.New("unavailable")}),
+			wantMsgContains: []string{"503", "kubechecks replan"},
+		},
+		{
+			name:            "no usable link",
+			ctx:             func() context.Context { return context.Background() },
+			cloneErr:        fmt.Errorf("failed to get archive download link: %w", vcs.ErrNoArchiveLink),
+			wantMsgContains: []string{"without a usable download link", "kubechecks logs"},
 			wantMsgExcludes: []string{"kubechecks replan"},
 		},
 		{
-			// Auth header construction failed before HTTP call — config problem,
-			// replan won't help until credentials are fixed.
-			name:            "authError — config problem, no useful retry",
+			name:            "link request 401",
 			ctx:             func() context.Context { return context.Background() },
-			cloneErr:        &authError{err: fmt.Errorf("failed to fetch GitHub App installation token")},
-			wantMsgContains: []string{"credentials", "configuration", "GitHub App"},
-			wantMsgExcludes: []string{"transient error"},
+			cloneErr:        &vcs.StatusError{StatusCode: http.StatusUnauthorized, Err: errors.New("bad credentials")},
+			wantMsgContains: []string{"401", "valid VCS token"},
+			wantMsgExcludes: []string{"kubechecks replan"},
 		},
 		{
 			// 400/422/405/410 are permanent — no replan suggestion
@@ -205,17 +210,31 @@ func TestPostArchiveErrorMessage(t *testing.T) {
 	})
 }
 
-func TestCloneReusesValidatedArchiveURL(t *testing.T) {
+// Clone uses the archive ValidatePullRequest found, without asking the VCS
+// again, and asks for its download link only then.
+func TestCloneReusesValidatedArchive(t *testing.T) {
 	pr := vcs.PullRequest{FullName: "org/repo", CheckID: 42, SHA: "abc"}
+	var links int
+	archive := vcs.Archive{SHA: "merge-sha", Link: func(context.Context) (vcs.ArchiveLink, error) {
+		links++
+		return vcs.ArchiveLink{}, errors.New("no link")
+	}}
 	mockClient := vcsmocks.NewMockClient(t)
-	mockClient.On("DownloadArchive", mock.Anything, pr).Return("not-an-archive-url", nil).Once()
+	mockClient.EXPECT().GetArchive(mock.Anything, pr).Return(archive, nil).Once()
+	cache, err := NewCache(Config{BaseDir: t.TempDir()})
+	require.NoError(t, err)
+	t.Cleanup(cache.Shutdown)
+	cache.retryDelay = time.Millisecond
 	m := newTestManager(mockClient)
+	m.cache = cache
 
 	require.NoError(t, m.ValidatePullRequest(context.Background(), pr))
-	_, err := m.Clone(context.Background(), "https://github.com/org/repo.git", "main", pr)
-	require.Error(t, err)
+	assert.Zero(t, links, "validation doesn't fetch a link, which could expire before the clone")
+	_, err = m.Clone(context.Background(), "https://github.com/org/repo.git", "main", pr)
+	require.ErrorContains(t, err, "no link")
+	assert.Equal(t, 3, links, "one fresh link per download attempt")
 
-	_, stillCached := m.validatedURLs.Load(validatedKey(pr))
+	_, stillCached := m.validated.Load(validatedKey(pr))
 	assert.False(t, stillCached)
 }
 

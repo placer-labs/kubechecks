@@ -18,10 +18,19 @@ func NewMockMatcher(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockMatcher {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockMatcher{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -75,7 +84,7 @@ type MockMatcher_AffectedApps_Call struct {
 //   - changeList []string
 //   - targetBranch string
 //   - repo *git.Repo
-func (_e *MockMatcher_Expecter) AffectedApps(ctx interface{}, changeList interface{}, targetBranch interface{}, repo interface{}) *MockMatcher_AffectedApps_Call {
+func (_e *MockMatcher_Expecter) AffectedApps(ctx any, changeList any, targetBranch any, repo any) *MockMatcher_AffectedApps_Call {
 	return &MockMatcher_AffectedApps_Call{Call: _e.mock.On("AffectedApps", ctx, changeList, targetBranch, repo)}
 }
 

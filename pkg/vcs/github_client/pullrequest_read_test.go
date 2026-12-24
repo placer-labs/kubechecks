@@ -165,8 +165,8 @@ func TestPullRequestReadersRetry(t *testing.T) {
 		c := &Client{googleClient: &GClient{PullRequests: mockPR}, readRetry: fastRetry, archiveRetry: fastRetry}
 		pr := readPR
 		pr.SHA = "abc"
-		url, err := c.DownloadArchive(context.Background(), pr)
+		archive, err := c.GetArchive(context.Background(), pr)
 		require.NoError(t, err)
-		assert.Equal(t, "https://api.github.com/repos/owner/repo/zipball/merge", url)
+		assert.Equal(t, "merge", archive.SHA)
 	})
 }

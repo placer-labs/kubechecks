@@ -514,27 +514,6 @@ func TestClient_SimpleGetters(t *testing.T) {
 	})
 }
 
-func TestClient_GetAuthHeaders(t *testing.T) {
-	c := &Client{
-		cfg: config.ServerConfig{
-			VcsToken: "ghp_test_token_12345",
-		},
-	}
-
-	headers, err := c.GetAuthHeaders(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "Bearer ghp_test_token_12345", headers["Authorization"])
-}
-
-func TestClient_GetAuthHeaders_NoCredentials(t *testing.T) {
-	// Neither PAT nor App transport configured — should error rather than emit
-	// an empty `Bearer ` header that the VCS will reject.
-	c := &Client{cfg: config.ServerConfig{}}
-
-	_, err := c.GetAuthHeaders(context.Background())
-	require.Error(t, err)
-}
-
 // stubTokenSource is a testing installationTokenSource that returns a fixed token
 // (or error) without needing a real ghinstallation.Transport / JWT signer.
 type stubTokenSource struct {
@@ -544,32 +523,6 @@ type stubTokenSource struct {
 
 func (s stubTokenSource) Token(_ context.Context) (string, error) {
 	return s.token, s.err
-}
-
-func TestClient_GetAuthHeaders_GitHubApp(t *testing.T) {
-	// In App mode VcsToken is empty; the Bearer token must come from the installation
-	// token source, not the empty config field.
-	c := &Client{
-		cfg:            config.ServerConfig{},
-		appTokenSource: stubTokenSource{token: "ghs_installation_token_xyz"},
-	}
-
-	headers, err := c.GetAuthHeaders(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "Bearer ghs_installation_token_xyz", headers["Authorization"])
-}
-
-func TestClient_GetAuthHeaders_GitHubApp_TokenFetchError(t *testing.T) {
-	// Token() failure (e.g. expired private key, network failure during JWT exchange)
-	// must surface as an error rather than emit an empty Bearer header.
-	c := &Client{
-		cfg:            config.ServerConfig{},
-		appTokenSource: stubTokenSource{err: fmt.Errorf("upstream JWT exchange failed")},
-	}
-
-	_, err := c.GetAuthHeaders(context.Background())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "installation token")
 }
 
 func TestClient_GitCredentials_GitHubApp(t *testing.T) {
@@ -1074,7 +1027,7 @@ func TestParseRepo_InvalidPath(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestClient_DownloadArchive_HappyPath(t *testing.T) {
+func TestClient_GetArchive_HappyPath(t *testing.T) {
 	// GitHub returns a fully ready PR on the first call:
 	// head SHA matches, merge_commit_sha present, mergeable is non-nil.
 	mockPR := NewMockPullRequestsServicesWithGet(t,
@@ -1098,13 +1051,13 @@ func TestClient_DownloadArchive_HappyPath(t *testing.T) {
 		SHA:      "new-sha",
 	}
 
-	url, err := c.DownloadArchive(context.Background(), pr)
+	archive, err := c.GetArchive(context.Background(), pr)
 	require.NoError(t, err)
-	assert.Equal(t, "https://api.github.com/repos/owner/repo/zipball/merge-abc123", url)
+	assert.Equal(t, "merge-abc123", archive.SHA)
 	mockPR.AssertExpectations(t)
 }
 
-func TestClient_DownloadArchive_StaleMergeCommitThenReady(t *testing.T) {
+func TestClient_GetArchive_StaleMergeCommitThenReady(t *testing.T) {
 	// Simulates the race condition: a new commit is pushed, GitHub updates
 	// head.sha immediately but merge_commit_sha is stale (from old merge)
 	// and Mergeable is nil while GitHub recomputes.
@@ -1136,15 +1089,14 @@ func TestClient_DownloadArchive_StaleMergeCommitThenReady(t *testing.T) {
 		SHA:      "new-sha",
 	}
 
-	url, err := c.DownloadArchive(context.Background(), pr)
+	archive, err := c.GetArchive(context.Background(), pr)
 	require.NoError(t, err)
 	// Must use the fresh merge SHA, not the stale one
-	assert.Equal(t, "https://api.github.com/repos/owner/repo/zipball/fresh-new-merge", url)
-	assert.NotContains(t, url, "stale-old-merge")
+	assert.Equal(t, "fresh-new-merge", archive.SHA)
 	mockPR.AssertExpectations(t)
 }
 
-func TestClient_DownloadArchive_NotMergeable(t *testing.T) {
+func TestClient_GetArchive_NotMergeable(t *testing.T) {
 	// GitHub has finished computing and the PR has conflicts.
 	// Should short-circuit immediately without retrying.
 	mockPR := NewMockPullRequestsServicesWithGet(t,
@@ -1168,14 +1120,14 @@ func TestClient_DownloadArchive_NotMergeable(t *testing.T) {
 		SHA:      "new-sha",
 	}
 
-	_, err := c.DownloadArchive(context.Background(), pr)
+	_, err := c.GetArchive(context.Background(), pr)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not mergeable")
 	// Only 1 call - no retries after seeing Mergeable=false
 	mockPR.AssertNumberOfCalls(t, "Get", 1)
 }
 
-func TestClient_DownloadArchive_ContextCancelled(t *testing.T) {
+func TestClient_GetArchive_ContextCancelled(t *testing.T) {
 	// If merge stays not-ready and context is cancelled, should return context error.
 	mockPR := new(githubMocks.MockPullRequestsServices)
 	mockPR.On("Get", mock.Anything, "owner", "repo", 42).Return(
@@ -1205,72 +1157,9 @@ func TestClient_DownloadArchive_ContextCancelled(t *testing.T) {
 	// Cancel immediately so the backoff select picks it up
 	cancel()
 
-	_, err := c.DownloadArchive(ctx, pr)
+	_, err := c.GetArchive(ctx, pr)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
-	mockPR.AssertExpectations(t)
-}
-
-func TestClient_DownloadArchive_GHEnterprise(t *testing.T) {
-	// Verify enterprise URL format.
-	mockPR := NewMockPullRequestsServicesWithGet(t,
-		prResponse{
-			headSHA:        "sha1",
-			mergeCommitSHA: "merge-sha",
-			mergeable:      github.Ptr(true),
-		},
-	)
-
-	c := &Client{
-		googleClient: &GClient{PullRequests: mockPR},
-		apiBaseURL:   "https://github.example.com/api/v3/",
-		archiveRetry: fastRetry,
-	}
-
-	pr := vcs.PullRequest{
-		Owner:    "myorg",
-		Name:     "myrepo",
-		FullName: "myorg/myrepo",
-		CheckID:  1,
-		SHA:      "sha1",
-	}
-
-	url, err := c.DownloadArchive(context.Background(), pr)
-	require.NoError(t, err)
-	assert.Equal(t, "https://github.example.com/api/v3/repos/myorg/myrepo/zipball/merge-sha", url)
-	mockPR.AssertExpectations(t)
-}
-
-func TestClient_DownloadArchive_DefaultedVcsBaseUrl(t *testing.T) {
-	// pkg/config defaults VcsBaseUrl to "https://github.com" when unset, so a cloud
-	// configuration arrives at DownloadArchive with a non-empty VcsBaseUrl. The cloud
-	// branch must still fire (api.github.com), not the enterprise branch which would
-	// build a bogus `https://github.com/repos/...` URL. See issue #525 review.
-	mockPR := NewMockPullRequestsServicesWithGet(t,
-		prResponse{
-			headSHA:        "sha1",
-			mergeCommitSHA: "merge-sha",
-			mergeable:      github.Ptr(true),
-		},
-	)
-
-	c := &Client{
-		googleClient: &GClient{PullRequests: mockPR},
-		cfg:          config.ServerConfig{VcsBaseUrl: "https://github.com"}, // no VcsUploadUrl
-		archiveRetry: fastRetry,
-	}
-
-	pr := vcs.PullRequest{
-		Owner:    "owner",
-		Name:     "repo",
-		FullName: "owner/repo",
-		CheckID:  1,
-		SHA:      "sha1",
-	}
-
-	url, err := c.DownloadArchive(context.Background(), pr)
-	require.NoError(t, err)
-	assert.Equal(t, "https://api.github.com/repos/owner/repo/zipball/merge-sha", url)
 	mockPR.AssertExpectations(t)
 }
 

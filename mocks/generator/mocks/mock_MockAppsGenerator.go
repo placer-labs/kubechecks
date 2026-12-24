@@ -19,10 +19,19 @@ func NewMockAppsGenerator(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockAppsGenerator {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockAppsGenerator{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -78,7 +87,7 @@ type MockAppsGenerator_GenerateApplicationSetApps_Call struct {
 //   - appset v1alpha1.ApplicationSet
 //   - ctr *container.Container
 //   - pr generator.PRContext
-func (_e *MockAppsGenerator_Expecter) GenerateApplicationSetApps(ctx interface{}, appset interface{}, ctr interface{}, pr interface{}) *MockAppsGenerator_GenerateApplicationSetApps_Call {
+func (_e *MockAppsGenerator_Expecter) GenerateApplicationSetApps(ctx any, appset any, ctr any, pr any) *MockAppsGenerator_GenerateApplicationSetApps_Call {
 	return &MockAppsGenerator_GenerateApplicationSetApps_Call{Call: _e.mock.On("GenerateApplicationSetApps", ctx, appset, ctr, pr)}
 }
 

@@ -36,7 +36,7 @@ func TestProcessReportsPanicsOnThePullRequest(t *testing.T) {
 	pr := vcs.PullRequest{Name: "repo", CheckID: 1}
 
 	vcsClient := new(vcsmocks.MockClient)
-	vcsClient.EXPECT().DownloadArchive(mock.Anything, pr).Run(func(context.Context, vcs.PullRequest) {
+	vcsClient.EXPECT().GetArchive(mock.Anything, pr).Run(func(context.Context, vcs.PullRequest) {
 		panic("kaboom")
 	})
 	vcsClient.EXPECT().MaxCommentLength().Return(65535)
@@ -68,7 +68,7 @@ func TestProcessDoesNotReportPanicsForASupersededCheck(t *testing.T) {
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 	vcsClient := new(vcsmocks.MockClient)
-	vcsClient.EXPECT().DownloadArchive(mock.Anything, pr).Run(func(context.Context, vcs.PullRequest) {
+	vcsClient.EXPECT().GetArchive(mock.Anything, pr).Run(func(context.Context, vcs.PullRequest) {
 		cancel(pkg.ErrCheckSuperseded)
 		panic("kaboom")
 	})
@@ -139,7 +139,7 @@ func TestProcessSetsPendingBeforeValidation(t *testing.T) {
 	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, mock.Anything).
 		Run(func(_ context.Context, _ vcs.PullRequest, s pkg.CommitState) { states = append(states, s) }).
 		Return(nil)
-	vcsClient.EXPECT().DownloadArchive(mock.Anything, pr).Return("", errors.New("merge conflict"))
+	vcsClient.EXPECT().GetArchive(mock.Anything, pr).Return(vcs.Archive{}, errors.New("merge conflict"))
 	vcsClient.EXPECT().PostMessage(mock.Anything, pr, mock.Anything).Return(&msg.Message{}, nil)
 
 	cfg := config.ServerConfig{Identifier: "test", ArchiveCacheDir: t.TempDir()}
