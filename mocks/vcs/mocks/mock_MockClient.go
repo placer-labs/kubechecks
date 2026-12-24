@@ -20,10 +20,19 @@ func NewMockClient(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockClient {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockClient{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -111,7 +120,7 @@ type MockClient_CommitStatus_Call struct {
 //   - context1 context.Context
 //   - pullRequest vcs.PullRequest
 //   - commitState pkg.CommitState
-func (_e *MockClient_Expecter) CommitStatus(context1 interface{}, pullRequest interface{}, commitState interface{}) *MockClient_CommitStatus_Call {
+func (_e *MockClient_Expecter) CommitStatus(context1 any, pullRequest any, commitState any) *MockClient_CommitStatus_Call {
 	return &MockClient_CommitStatus_Call{Call: _e.mock.On("CommitStatus", context1, pullRequest, commitState)}
 }
 
@@ -175,7 +184,7 @@ type MockClient_CreateHook_Call struct {
 //   - repoName string
 //   - webhookUrl string
 //   - webhookSecret string
-func (_e *MockClient_Expecter) CreateHook(ctx interface{}, repoName interface{}, webhookUrl interface{}, webhookSecret interface{}) *MockClient_CreateHook_Call {
+func (_e *MockClient_Expecter) CreateHook(ctx any, repoName any, webhookUrl any, webhookSecret any) *MockClient_CreateHook_Call {
 	return &MockClient_CreateHook_Call{Call: _e.mock.On("CreateHook", ctx, repoName, webhookUrl, webhookSecret)}
 }
 
@@ -213,72 +222,6 @@ func (_c *MockClient_CreateHook_Call) Return(err error) *MockClient_CreateHook_C
 }
 
 func (_c *MockClient_CreateHook_Call) RunAndReturn(run func(ctx context.Context, repoName string, webhookUrl string, webhookSecret string) error) *MockClient_CreateHook_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// DownloadArchive provides a mock function for the type MockClient
-func (_mock *MockClient) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (string, error) {
-	ret := _mock.Called(ctx, pr)
-
-	if len(ret) == 0 {
-		panic("no return value specified for DownloadArchive")
-	}
-
-	var r0 string
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) (string, error)); ok {
-		return returnFunc(ctx, pr)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) string); ok {
-		r0 = returnFunc(ctx, pr)
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, vcs.PullRequest) error); ok {
-		r1 = returnFunc(ctx, pr)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockClient_DownloadArchive_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DownloadArchive'
-type MockClient_DownloadArchive_Call struct {
-	*mock.Call
-}
-
-// DownloadArchive is a helper method to define mock.On call
-//   - ctx context.Context
-//   - pr vcs.PullRequest
-func (_e *MockClient_Expecter) DownloadArchive(ctx interface{}, pr interface{}) *MockClient_DownloadArchive_Call {
-	return &MockClient_DownloadArchive_Call{Call: _e.mock.On("DownloadArchive", ctx, pr)}
-}
-
-func (_c *MockClient_DownloadArchive_Call) Run(run func(ctx context.Context, pr vcs.PullRequest)) *MockClient_DownloadArchive_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 vcs.PullRequest
-		if args[1] != nil {
-			arg1 = args[1].(vcs.PullRequest)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_DownloadArchive_Call) Return(s string, err error) *MockClient_DownloadArchive_Call {
-	_c.Call.Return(s, err)
-	return _c
-}
-
-func (_c *MockClient_DownloadArchive_Call) RunAndReturn(run func(ctx context.Context, pr vcs.PullRequest) (string, error)) *MockClient_DownloadArchive_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -327,64 +270,68 @@ func (_c *MockClient_Email_Call) RunAndReturn(run func() string) *MockClient_Ema
 	return _c
 }
 
-// GetAuthHeaders provides a mock function for the type MockClient
-func (_mock *MockClient) GetAuthHeaders(ctx context.Context) (map[string]string, error) {
-	ret := _mock.Called(ctx)
+// GetArchive provides a mock function for the type MockClient
+func (_mock *MockClient) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archive, error) {
+	ret := _mock.Called(ctx, pr)
 
 	if len(ret) == 0 {
-		panic("no return value specified for GetAuthHeaders")
+		panic("no return value specified for GetArchive")
 	}
 
-	var r0 map[string]string
+	var r0 vcs.Archive
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) (map[string]string, error)); ok {
-		return returnFunc(ctx)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) (vcs.Archive, error)); ok {
+		return returnFunc(ctx, pr)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) map[string]string); ok {
-		r0 = returnFunc(ctx)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) vcs.Archive); ok {
+		r0 = returnFunc(ctx, pr)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[string]string)
-		}
+		r0 = ret.Get(0).(vcs.Archive)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
-		r1 = returnFunc(ctx)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, vcs.PullRequest) error); ok {
+		r1 = returnFunc(ctx, pr)
 	} else {
 		r1 = ret.Error(1)
 	}
 	return r0, r1
 }
 
-// MockClient_GetAuthHeaders_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetAuthHeaders'
-type MockClient_GetAuthHeaders_Call struct {
+// MockClient_GetArchive_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetArchive'
+type MockClient_GetArchive_Call struct {
 	*mock.Call
 }
 
-// GetAuthHeaders is a helper method to define mock.On call
+// GetArchive is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockClient_Expecter) GetAuthHeaders(ctx interface{}) *MockClient_GetAuthHeaders_Call {
-	return &MockClient_GetAuthHeaders_Call{Call: _e.mock.On("GetAuthHeaders", ctx)}
+//   - pr vcs.PullRequest
+func (_e *MockClient_Expecter) GetArchive(ctx any, pr any) *MockClient_GetArchive_Call {
+	return &MockClient_GetArchive_Call{Call: _e.mock.On("GetArchive", ctx, pr)}
 }
 
-func (_c *MockClient_GetAuthHeaders_Call) Run(run func(ctx context.Context)) *MockClient_GetAuthHeaders_Call {
+func (_c *MockClient_GetArchive_Call) Run(run func(ctx context.Context, pr vcs.PullRequest)) *MockClient_GetArchive_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
+		var arg1 vcs.PullRequest
+		if args[1] != nil {
+			arg1 = args[1].(vcs.PullRequest)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
 }
 
-func (_c *MockClient_GetAuthHeaders_Call) Return(stringToString map[string]string, err error) *MockClient_GetAuthHeaders_Call {
-	_c.Call.Return(stringToString, err)
+func (_c *MockClient_GetArchive_Call) Return(archive vcs.Archive, err error) *MockClient_GetArchive_Call {
+	_c.Call.Return(archive, err)
 	return _c
 }
 
-func (_c *MockClient_GetAuthHeaders_Call) RunAndReturn(run func(ctx context.Context) (map[string]string, error)) *MockClient_GetAuthHeaders_Call {
+func (_c *MockClient_GetArchive_Call) RunAndReturn(run func(ctx context.Context, pr vcs.PullRequest) (vcs.Archive, error)) *MockClient_GetArchive_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -426,7 +373,7 @@ type MockClient_GetHookByUrl_Call struct {
 //   - ctx context.Context
 //   - repoName string
 //   - webhookUrl string
-func (_e *MockClient_Expecter) GetHookByUrl(ctx interface{}, repoName interface{}, webhookUrl interface{}) *MockClient_GetHookByUrl_Call {
+func (_e *MockClient_Expecter) GetHookByUrl(ctx any, repoName any, webhookUrl any) *MockClient_GetHookByUrl_Call {
 	return &MockClient_GetHookByUrl_Call{Call: _e.mock.On("GetHookByUrl", ctx, repoName, webhookUrl)}
 }
 
@@ -543,7 +490,7 @@ type MockClient_GetPullRequestFiles_Call struct {
 // GetPullRequestFiles is a helper method to define mock.On call
 //   - ctx context.Context
 //   - pr vcs.PullRequest
-func (_e *MockClient_Expecter) GetPullRequestFiles(ctx interface{}, pr interface{}) *MockClient_GetPullRequestFiles_Call {
+func (_e *MockClient_Expecter) GetPullRequestFiles(ctx any, pr any) *MockClient_GetPullRequestFiles_Call {
 	return &MockClient_GetPullRequestFiles_Call{Call: _e.mock.On("GetPullRequestFiles", ctx, pr)}
 }
 
@@ -609,7 +556,7 @@ type MockClient_GetPullRequestHeadSHA_Call struct {
 // GetPullRequestHeadSHA is a helper method to define mock.On call
 //   - ctx context.Context
 //   - pr vcs.PullRequest
-func (_e *MockClient_Expecter) GetPullRequestHeadSHA(ctx interface{}, pr interface{}) *MockClient_GetPullRequestHeadSHA_Call {
+func (_e *MockClient_Expecter) GetPullRequestHeadSHA(ctx any, pr any) *MockClient_GetPullRequestHeadSHA_Call {
 	return &MockClient_GetPullRequestHeadSHA_Call{Call: _e.mock.On("GetPullRequestHeadSHA", ctx, pr)}
 }
 
@@ -680,7 +627,7 @@ type MockClient_GitCredentials_Call struct {
 
 // GitCredentials is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockClient_Expecter) GitCredentials(ctx interface{}) *MockClient_GitCredentials_Call {
+func (_e *MockClient_Expecter) GitCredentials(ctx any) *MockClient_GitCredentials_Call {
 	return &MockClient_GitCredentials_Call{Call: _e.mock.On("GitCredentials", ctx)}
 }
 
@@ -741,7 +688,7 @@ type MockClient_LoadHook_Call struct {
 // LoadHook is a helper method to define mock.On call
 //   - ctx context.Context
 //   - repoAndId string
-func (_e *MockClient_Expecter) LoadHook(ctx interface{}, repoAndId interface{}) *MockClient_LoadHook_Call {
+func (_e *MockClient_Expecter) LoadHook(ctx any, repoAndId any) *MockClient_LoadHook_Call {
 	return &MockClient_LoadHook_Call{Call: _e.mock.On("LoadHook", ctx, repoAndId)}
 }
 
@@ -852,7 +799,7 @@ type MockClient_ParseHook_Call struct {
 //   - context1 context.Context
 //   - request *http.Request
 //   - bytes []byte
-func (_e *MockClient_Expecter) ParseHook(context1 interface{}, request interface{}, bytes interface{}) *MockClient_ParseHook_Call {
+func (_e *MockClient_Expecter) ParseHook(context1 any, request any, bytes any) *MockClient_ParseHook_Call {
 	return &MockClient_ParseHook_Call{Call: _e.mock.On("ParseHook", context1, request, bytes)}
 }
 
@@ -926,7 +873,7 @@ type MockClient_PostMessage_Call struct {
 //   - context1 context.Context
 //   - pullRequest vcs.PullRequest
 //   - s string
-func (_e *MockClient_Expecter) PostMessage(context1 interface{}, pullRequest interface{}, s interface{}) *MockClient_PostMessage_Call {
+func (_e *MockClient_Expecter) PostMessage(context1 any, pullRequest any, s any) *MockClient_PostMessage_Call {
 	return &MockClient_PostMessage_Call{Call: _e.mock.On("PostMessage", context1, pullRequest, s)}
 }
 
@@ -990,7 +937,7 @@ type MockClient_PostReviewSuggestions_Call struct {
 //   - pr vcs.PullRequest
 //   - summary string
 //   - suggestions []vcs.ReviewSuggestion
-func (_e *MockClient_Expecter) PostReviewSuggestions(ctx interface{}, pr interface{}, summary interface{}, suggestions interface{}) *MockClient_PostReviewSuggestions_Call {
+func (_e *MockClient_Expecter) PostReviewSuggestions(ctx any, pr any, summary any, suggestions any) *MockClient_PostReviewSuggestions_Call {
 	return &MockClient_PostReviewSuggestions_Call{Call: _e.mock.On("PostReviewSuggestions", ctx, pr, summary, suggestions)}
 }
 
@@ -1057,7 +1004,7 @@ type MockClient_TidyOutdatedComments_Call struct {
 // TidyOutdatedComments is a helper method to define mock.On call
 //   - context1 context.Context
 //   - pullRequest vcs.PullRequest
-func (_e *MockClient_Expecter) TidyOutdatedComments(context1 interface{}, pullRequest interface{}) *MockClient_TidyOutdatedComments_Call {
+func (_e *MockClient_Expecter) TidyOutdatedComments(context1 any, pullRequest any) *MockClient_TidyOutdatedComments_Call {
 	return &MockClient_TidyOutdatedComments_Call{Call: _e.mock.On("TidyOutdatedComments", context1, pullRequest)}
 }
 
@@ -1113,7 +1060,7 @@ type MockClient_ToEmoji_Call struct {
 
 // ToEmoji is a helper method to define mock.On call
 //   - commitState pkg.CommitState
-func (_e *MockClient_Expecter) ToEmoji(commitState interface{}) *MockClient_ToEmoji_Call {
+func (_e *MockClient_Expecter) ToEmoji(commitState any) *MockClient_ToEmoji_Call {
 	return &MockClient_ToEmoji_Call{Call: _e.mock.On("ToEmoji", commitState)}
 }
 
@@ -1167,7 +1114,7 @@ type MockClient_UpdateMessage_Call struct {
 //   - pr vcs.PullRequest
 //   - noteID int
 //   - chunks []string
-func (_e *MockClient_Expecter) UpdateMessage(ctx interface{}, pr interface{}, noteID interface{}, chunks interface{}) *MockClient_UpdateMessage_Call {
+func (_e *MockClient_Expecter) UpdateMessage(ctx any, pr any, noteID any, chunks any) *MockClient_UpdateMessage_Call {
 	return &MockClient_UpdateMessage_Call{Call: _e.mock.On("UpdateMessage", ctx, pr, noteID, chunks)}
 }
 
@@ -1289,7 +1236,7 @@ type MockClient_VerifyHook_Call struct {
 // VerifyHook is a helper method to define mock.On call
 //   - request *http.Request
 //   - s string
-func (_e *MockClient_Expecter) VerifyHook(request interface{}, s interface{}) *MockClient_VerifyHook_Call {
+func (_e *MockClient_Expecter) VerifyHook(request any, s any) *MockClient_VerifyHook_Call {
 	return &MockClient_VerifyHook_Call{Call: _e.mock.On("VerifyHook", request, s)}
 }
 

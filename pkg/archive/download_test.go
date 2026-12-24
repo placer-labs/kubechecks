@@ -298,3 +298,22 @@ func TestDownloader_Extract(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(parent, "escape.txt"))
 	})
 }
+
+// A signed link's query is its credential; it stays out of errors and logs.
+func TestDownloadErrorsLeaveOutTheQuery(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	_, err := NewDownloader().DownloadAndExtract(context.Background(), srv.URL+"/zip?token=secret-sig", t.TempDir(), nil)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "secret-sig")
+
+	_, err = NewDownloader().DownloadAndExtract(context.Background(), "http://127.0.0.1:1/zip?token=secret-sig", t.TempDir(), nil)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "secret-sig")
+
+	assert.Equal(t, "https://codeload.github.com/o/r/zip/sha?REDACTED", redactURL("https://codeload.github.com/o/r/zip/sha?token=abc"))
+	assert.Equal(t, "https://gitlab.example.com/api/v4/projects/x/repository/archive.zip", redactURL("https://gitlab.example.com/api/v4/projects/x/repository/archive.zip"))
+}

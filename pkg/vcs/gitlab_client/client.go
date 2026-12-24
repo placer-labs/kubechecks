@@ -100,14 +100,6 @@ func (c *Client) Username() string      { return c.username }
 func (c *Client) CloneUsername() string { return c.username }
 func (c *Client) GetName() string       { return "gitlab" }
 
-// GetAuthHeaders returns HTTP headers needed for authenticated archive downloads
-func (c *Client) GetAuthHeaders(_ context.Context) (map[string]string, error) {
-	// GitLab uses PRIVATE-TOKEN header for authentication
-	return map[string]string{
-		"PRIVATE-TOKEN": c.cfg.VcsToken,
-	}, nil
-}
-
 // GitCredentials returns HTTP basic-auth credentials for git-over-HTTPS operations.
 func (c *Client) GitCredentials(_ context.Context) (string, string, error) {
 	return c.username, c.cfg.VcsToken, nil
@@ -433,8 +425,9 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 	return allFiles, nil
 }
 
-// DownloadArchive returns the archive URL for downloading a repository at a specific commit
-func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (string, error) {
+// GetArchive waits for GitLab to compute the MR's merge result and returns the
+// archive of it, downloaded with the token in a PRIVATE-TOKEN header.
+func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archive, error) {
 	// Retry configuration for waiting on GitLab to check merge status
 	const (
 		maxRetries     = 5
@@ -474,7 +467,7 @@ retryLoop:
 					Str("detailed_status", readiness.DetailedStatus).
 					Str("reason", readiness.Reason).
 					Msg("MR status still transient after retries")
-				return "", fmt.Errorf("MR merge status not ready after retries (status: %s, waited ~%v)", readiness.DetailedStatus, time.Duration(attempt+1)*initialBackoff)
+				return vcs.Archive{}, fmt.Errorf("MR merge status not ready after retries (status: %s, waited ~%v)", readiness.DetailedStatus, time.Duration(attempt+1)*initialBackoff)
 			}
 
 			// Wait before retrying (exponential backoff)
@@ -489,7 +482,7 @@ retryLoop:
 
 			select {
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return vcs.Archive{}, ctx.Err()
 			case <-time.After(backoff):
 				backoff *= 2
 				if backoff > maxBackoff {
@@ -500,7 +493,7 @@ retryLoop:
 
 		case mrFailed:
 			// MR cannot be merged - permanent failure
-			return "", fmt.Errorf("MR cannot be merged: %s (detailed_status: %s)", readiness.Reason, readiness.DetailedStatus)
+			return vcs.Archive{}, fmt.Errorf("MR cannot be merged: %s (detailed_status: %s)", readiness.Reason, readiness.DetailedStatus)
 		}
 	}
 
@@ -514,14 +507,14 @@ retryLoop:
 	// We must resolve it to the SHA to detect when new commits are pushed
 	mergeRefSHA, err := c.resolveMergeRefToSHA(ctx, pr.FullName, mergeRef)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to resolve merge ref to SHA")
+		return vcs.Archive{}, errors.Wrap(err, "failed to resolve merge ref to SHA")
 	}
 
 	// URL-encode the project path (replace / with %2F)
 	projectPathEncoded := strings.ReplaceAll(pr.FullName, "/", "%2F")
 
 	// Construct archive URL using GitLab API
-	// IMPORTANT: Use the resolved SHA, not the ref path, for cache key extraction
+	// Use the resolved SHA, not the ref path, so the archive is of this exact commit.
 	// Format: https://gitlab.com/api/v4/projects/{project_path_encoded}/repository/archive.zip?sha={sha}
 	var archiveURL string
 	if c.cfg.VcsBaseUrl != "" {
@@ -545,7 +538,12 @@ retryLoop:
 		Str("archive_url", archiveURL).
 		Msg("generated archive URL using resolved merge ref SHA")
 
-	return archiveURL, nil
+	return vcs.Archive{
+		SHA: mergeRefSHA,
+		Link: func(context.Context) (vcs.ArchiveLink, error) {
+			return vcs.ArchiveLink{URL: archiveURL, Headers: map[string]string{"PRIVATE-TOKEN": c.cfg.VcsToken}}, nil
+		},
+	}, nil
 }
 
 // MRReadinessStatus represents the readiness state of a merge request
