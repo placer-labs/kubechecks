@@ -53,3 +53,13 @@ func StateEmoji(s pkg.CommitState) string {
 	}
 	return defaultEmoji
 }
+
+// StatusContext names the commit status an instance sets: "kubechecks", or
+// "kubechecks (<identifier>)" when it has an identifier, so that several
+// instances checking the same repository don't overwrite each other's status.
+func StatusContext(identifier string) string {
+	if identifier == "" {
+		return "kubechecks"
+	}
+	return fmt.Sprintf("kubechecks (%s)", identifier)
+}

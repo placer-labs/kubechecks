@@ -58,7 +58,8 @@ func (f *fakeIssues) CreateComment(_ context.Context, _, _ string, _ int, body g
 		return nil, resp, err
 	}
 	f.created = append(f.created, body.Body)
-	return &github.IssueComment{Body: github.Ptr(body.Body)}, nil, nil
+	id := int64(100 + len(f.created))
+	return &github.IssueComment{ID: github.Ptr(id), Body: github.Ptr(body.Body), HTMLURL: github.Ptr(fmt.Sprintf("https://github.com/zapier/kubechecks/pull/7#issuecomment-%d", id))}, nil, nil
 }
 
 func newMessageClient(issues *fakeIssues) *Client {
@@ -335,4 +336,12 @@ func TestTidyOutdatedComments_UnknownLoginFallsBackToMarker(t *testing.T) {
 	require.NoError(t, c.TidyOutdatedComments(context.Background(), testPR))
 
 	assert.Equal(t, []string{"IC_1"}, gql.mutated)
+}
+
+// The posted comment carries its link, which the commit status points to.
+func TestPostMessageReturnsTheCommentLink(t *testing.T) {
+	c := newMessageClient(&fakeIssues{})
+	m, err := c.PostMessage(context.Background(), testPR, "report")
+	require.NoError(t, err)
+	assert.Equal(t, "https://github.com/zapier/kubechecks/pull/7#issuecomment-101", m.URL)
 }

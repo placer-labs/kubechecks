@@ -55,3 +55,8 @@ func TestWithReportMarker(t *testing.T) {
 	report := "## Kubechecks prod Report\n..."
 	assert.Equal(t, report, WithReportMarker("prod", report))
 }
+
+func TestStatusContext(t *testing.T) {
+	assert.Equal(t, "kubechecks", StatusContext(""))
+	assert.Equal(t, "kubechecks (prod)", StatusContext("prod"))
+}

@@ -661,3 +661,17 @@ func (zeroReader) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
 }
+
+// The MR page is kept, so the report note can be linked from the status.
+func TestBuildRepoKeepsTheMRPage(t *testing.T) {
+	c := &Client{}
+	const page = "https://gitlab.com/org/repo/-/merge_requests/1"
+
+	var event gitlab.MergeEvent
+	event.ObjectAttributes.URL = page
+	assert.Equal(t, page, c.buildRepoFromEvent(&event).URL)
+
+	var comment gitlab.MergeCommentEvent
+	comment.MergeRequest.URL = page
+	assert.Equal(t, page, c.buildRepoFromComment(&comment).URL)
+}

@@ -15,18 +15,19 @@ import (
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
-const GitlabCommitStatusContext = "kubechecks"
-
 var errNoPipelineStatus = errors.New("nil pipeline status")
 
 func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg.CommitState) error {
 	description := fmt.Sprintf("%s %s", state.BareString(), c.ToEmoji(state))
 
 	status := &gitlab.SetCommitStatusOptions{
-		Name:        pkg.Pointer(GitlabCommitStatusContext),
-		Context:     pkg.Pointer(GitlabCommitStatusContext),
+		Name:        pkg.Pointer(vcs.StatusContext(pr.Config.Identifier)),
+		Context:     pkg.Pointer(vcs.StatusContext(pr.Config.Identifier)),
 		Description: pkg.Pointer(description),
 		State:       convertState(state),
+	}
+	if pr.ReportURL != "" {
+		status.TargetURL = pkg.Pointer(pr.ReportURL)
 	}
 	// Get pipelineStatus so we can attach new status to existing pipeline. We
 	// retry a few times to avoid creating a duplicate external pipeline status if

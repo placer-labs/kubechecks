@@ -278,6 +278,7 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 		Labels:        mergeRequest.Labels,
 		Title:         mergeRequest.Title,
 		Description:   mergeRequest.Description,
+		URL:           mergeRequest.WebURL,
 
 		Config: c.cfg,
 	}, nil
@@ -325,6 +326,7 @@ func (c *Client) buildRepoFromEvent(event *gitlab.MergeEvent) vcs.PullRequest {
 		Labels:        labels,
 		Title:         event.ObjectAttributes.Title,
 		Description:   event.ObjectAttributes.Description,
+		URL:           event.ObjectAttributes.URL,
 
 		Config: c.cfg,
 	}
@@ -350,6 +352,7 @@ func (c *Client) buildRepoFromComment(event *gitlab.MergeCommentEvent) vcs.PullR
 		Labels:        labels,
 		Title:         event.MergeRequest.Title,
 		Description:   event.MergeRequest.Description,
+		URL:           event.MergeRequest.URL,
 
 		Config: c.cfg,
 	}

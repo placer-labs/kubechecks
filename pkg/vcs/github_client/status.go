@@ -2,6 +2,7 @@ package github_client
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/go-github/v93/github"
 	"github.com/rs/zerolog/log"
@@ -28,16 +29,28 @@ func toGithubCommitStatus(state pkg.CommitState) *string {
 
 func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, status pkg.CommitState) error {
 	log.Info().Str("repo", pr.Name).Str("sha", pr.SHA).Str("status", status.BareString()).Msg("setting Github commit status")
-	repoStatus, _, err := c.googleClient.Repositories.CreateStatus(ctx, pr.Owner, pr.Name, pr.SHA, github.RepoStatus{
+	repoStatus := github.RepoStatus{
 		State:       toGithubCommitStatus(status),
 		Description: pkg.Pointer(status.BareString()),
-		ID:          pkg.Pointer(int64(pr.CheckID)),
-		Context:     pkg.Pointer("kubechecks"),
+		Context:     pkg.Pointer(vcs.StatusContext(pr.Config.Identifier)),
+	}
+	if pr.ReportURL != "" {
+		repoStatus.TargetURL = pkg.Pointer(pr.ReportURL)
+	}
+	// Setting the same status twice is harmless, so any failure worth
+	// retrying is retried.
+	rc := c.statusRetry.withDefaults(3, time.Second, 8*time.Second)
+	var created *github.RepoStatus
+	err := rc.do(ctx, "setting the commit status", true, func() (*github.Response, error) {
+		var resp *github.Response
+		var err error
+		created, resp, err = c.googleClient.Repositories.CreateStatus(ctx, pr.Owner, pr.Name, pr.SHA, repoStatus)
+		return resp, err
 	})
 	if err != nil {
 		log.Err(err).Msg("could not set Github commit status")
 		return err
 	}
-	log.Debug().Caller().Interface("status", repoStatus).Msg("Github commit status set")
+	log.Debug().Caller().Interface("status", created).Msg("Github commit status set")
 	return nil
 }

@@ -64,6 +64,12 @@ func TestPlainManifestChange(t *testing.T) {
 	if !r.Pending {
 		t.Error("no pending status was set while the check ran")
 	}
+	if r.Context != "kubechecks (e2e)" {
+		t.Errorf("commit status context %q, want %q", r.Context, "kubechecks (e2e)")
+	}
+	if want := fmt.Sprintf("#issuecomment-%d", r.CommentID); r.CommentID == 0 || !strings.HasSuffix(r.TargetURL, want) {
+		t.Errorf("commit status links to %q, want the report comment (%s)", r.TargetURL, want)
+	}
 	requireContains(t, "report", r.Comment, "e2e-plain", "-  color: blue", "+  color: green")
 	if strings.Contains(r.Comment, "e2e-helm-multi") {
 		t.Error("report includes e2e-helm-multi, which tracks another branch")

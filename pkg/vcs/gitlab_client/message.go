@@ -38,7 +38,17 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 		return nil, errors.Wrap(err, "could not post message to MR")
 	}
 
-	return msg.NewMessage(pr.FullName, pr.CheckID, int(n.ID), c), nil
+	m := msg.NewMessage(pr.FullName, pr.CheckID, int(n.ID), c)
+	m.URL = noteURL(pr.URL, n.ID)
+	return m, nil
+}
+
+// noteURL links to a note on the MR page, or is empty if the page is unknown.
+func noteURL(mrURL string, noteID int64) string {
+	if mrURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s#note_%d", mrURL, noteID)
 }
 
 func (c *Client) hideOutdatedMessages(ctx context.Context, projectName string, mergeRequestID int, notes []*gitlab.Note) error {
