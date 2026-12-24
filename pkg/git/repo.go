@@ -248,7 +248,7 @@ func printFile(s string, d fs.DirEntry, err error) error {
 func (r *Repo) GetRemoteHead(ctx context.Context) (string, error) {
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to open repository")
+		return "", fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	// Try to get the symbolic reference for origin/HEAD first
@@ -295,7 +295,7 @@ func (r *Repo) GetRemoteHead(ctx context.Context) (string, error) {
 func (r *Repo) GetCurrentBranch() (string, error) {
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to open repository")
+		return "", fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	// Get the HEAD reference
@@ -321,7 +321,7 @@ func (r *Repo) Checkout(branchName string) error {
 	// Open the repository
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return errors.Wrap(err, "failed to open repository")
+		return fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	// Get the worktree
@@ -358,7 +358,7 @@ func (r *Repo) Update(ctx context.Context) error {
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		repoFetchFailed.Inc()
-		return errors.Wrap(err, "failed to open repository")
+		return fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	auth, err := r.getAuth(ctx)
@@ -437,7 +437,7 @@ func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to open repository")
-		return nil, errors.Wrap(err, "failed to open repository")
+		return nil, fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	// Get HEAD commit
@@ -503,7 +503,7 @@ func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 func (r *Repo) GetCurrentCommitSHA() (string, error) {
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to open repository")
+		return "", fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	// Get the HEAD reference
@@ -541,7 +541,7 @@ func (r *Repo) CreateTempBranch(ctx context.Context, prIdentifier, commitSHA str
 	// Open the repository
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to open repository")
+		return "", fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	// Get current HEAD
@@ -593,7 +593,7 @@ func (r *Repo) RemoveTempBranch(ctx context.Context, tempBranch string) error {
 
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return errors.Wrap(err, "failed to open repository")
+		return fmt.Errorf("failed to open repository: %w", err)
 	}
 
 	branchRef := plumbing.NewBranchReferenceName(tempBranch)
@@ -680,7 +680,7 @@ func sanitizeBranchName(name string) string {
 func (r *Repo) detachHead() error {
 	repo, err := gogit.PlainOpen(r.Directory)
 	if err != nil {
-		return errors.Wrap(err, "failed to open repository")
+		return fmt.Errorf("failed to open repository: %w", err)
 	}
 	head, err := repo.Head()
 	if err != nil {
