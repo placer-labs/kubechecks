@@ -66,27 +66,56 @@ func TestGetPullRequestDoesNotRetryClientErrors(t *testing.T) {
 	}
 }
 
-// A rate limit that outlasts the read's budget fails at once instead of
-// sleeping until the deadline.
-func TestGetPullRequestGivesUpOnLongRateLimits(t *testing.T) {
-	for name, retryAfter := range map[string]time.Duration{
-		"past maxRateLimitWait": time.Hour,
-		"past the read budget":  30 * time.Second,
-	} {
-		t.Run(name, func(t *testing.T) {
-			resp := &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/pulls/7"}}}
-			limited := &github.AbuseRateLimitError{Response: resp, RetryAfter: github.Ptr(retryAfter)}
-			mockPR := githubMocks.NewMockPullRequestsServices(t)
-			mockPR.On("Get", mock.Anything, "owner", "repo", 7).Return(nil, &github.Response{Response: resp}, limited).Once()
-			c := &Client{googleClient: &GClient{PullRequests: mockPR}, readRetry: fastRetry}
+func rateLimited(retryAfter time.Duration) (*github.Response, *github.AbuseRateLimitError) {
+	resp := &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/pulls/7"}}}
+	return &github.Response{Response: resp}, &github.AbuseRateLimitError{Response: resp, RetryAfter: github.Ptr(retryAfter)}
+}
 
-			start := time.Now()
-			_, err := c.GetPullRequestHeadSHA(context.Background(), readPR)
-			require.ErrorAs(t, err, &limited)
-			assert.Less(t, time.Since(start), time.Second)
-			mockPR.AssertNumberOfCalls(t, "Get", 1)
-		})
+// A rate limit too long to wait out fails at once.
+func TestGetPullRequestGivesUpOnLongRateLimits(t *testing.T) {
+	resp, limited := rateLimited(time.Hour)
+	mockPR := githubMocks.NewMockPullRequestsServices(t)
+	mockPR.On("Get", mock.Anything, "owner", "repo", 7).Return(nil, resp, limited).Once()
+	c := &Client{googleClient: &GClient{PullRequests: mockPR}, readRetry: fastRetry}
+
+	start := time.Now()
+	_, err := c.GetPullRequestHeadSHA(context.Background(), readPR)
+	require.ErrorAs(t, err, &limited)
+	assert.Less(t, time.Since(start), time.Second)
+	mockPR.AssertNumberOfCalls(t, "Get", 1)
+}
+
+// A check waits out a short rate limit.
+func TestGetPullRequestWaitsOutShortRateLimits(t *testing.T) {
+	resp, limited := rateLimited(20 * time.Millisecond)
+	mockPR := githubMocks.NewMockPullRequestsServices(t)
+	mockPR.On("Get", mock.Anything, "owner", "repo", 7).Return(nil, resp, limited).Once()
+	mockPR.On("Get", mock.Anything, "owner", "repo", 7).Return(headPR("abc"), ghResponse(http.StatusOK), nil).Once()
+	c := &Client{googleClient: &GClient{PullRequests: mockPR}, readRetry: fastRetry}
+
+	sha, err := c.GetPullRequestHeadSHA(context.Background(), readPR)
+	require.NoError(t, err)
+	assert.Equal(t, "abc", sha)
+}
+
+// A replan comment reads the PR while GitHub waits on the webhook, so a rate
+// limit past that budget fails at once instead of sleeping to the deadline.
+func TestReplanGivesUpOnRateLimitPastWebhookBudget(t *testing.T) {
+	resp, limited := rateLimited(30 * time.Second)
+	mockPR := githubMocks.NewMockPullRequestsServices(t)
+	mockPR.On("Get", mock.Anything, "owner", "repo", 9).Return(nil, resp, limited).Once()
+	c := &Client{
+		cfg:          config.ServerConfig{ReplanCommentMessage: "kubechecks again"},
+		googleClient: &GClient{PullRequests: mockPR},
+		readRetry:    fastRetry,
 	}
+
+	start := time.Now()
+	body := `{"action":"created","issue":{"number":9,"pull_request":{"url":"x"}},"comment":{"body":"kubechecks again"},"repository":{"name":"repo","owner":{"login":"owner"}}}`
+	_, err := parseHook(t, c, "issue_comment", body)
+	require.ErrorAs(t, err, &limited)
+	assert.Less(t, time.Since(start), time.Second)
+	mockPR.AssertNumberOfCalls(t, "Get", 1)
 }
 
 // A cancelled check stops retrying.

@@ -54,8 +54,8 @@ type Client struct {
 	statusTimeout time.Duration
 	// readRetry does the same for reading a pull request.
 	readRetry retryConfig
-	// readTimeout overrides defaultReadTimeout.
-	readTimeout time.Duration
+	// webhookReadTimeout overrides defaultWebhookReadTimeout.
+	webhookReadTimeout time.Duration
 
 	username, email string
 	// loginUnknown is set when the bot's login could not be looked up, so
@@ -359,7 +359,9 @@ func (c *Client) buildRepoFromComment(context context.Context, comment *github.I
 	prNumber := comment.GetIssue().GetNumber()
 
 	log.Info().Str("owner", owner).Str("repo", repoName).Int("number", prNumber).Msg("getting pr")
-	pr, err := c.getPullRequest(context, owner, repoName, prNumber)
+	ctx, cancel := c.webhookReadContext(context)
+	defer cancel()
+	pr, err := c.getPullRequest(ctx, owner, repoName, prNumber)
 	if err != nil {
 		return nilPr, errors.Wrap(err, "failed to get pull request")
 	}
