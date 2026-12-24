@@ -2,7 +2,8 @@ name: docs ci
 on:
   pull_request:
     paths:
-      - '.github/workflows/on_pull_request_docs.yaml'
+      - '.github/workflows/on_pull-request_docs.yaml'
+      - '.tool-versions'
       - 'Makefile'
       - '*/**.go'
       - '*.go'
@@ -14,7 +15,7 @@ permissions: {}
 
 jobs:
   lint-docs:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -24,7 +25,9 @@ jobs:
           persist-credentials: false
 
       - name: Parse tool versions
-        uses: wistia/parse-tool-versions@fecb17a0772bd6f63716ed4476501da191fdc61d # v1.0.1
+        uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
+        with:
+          postfix: _tool_version
 
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0

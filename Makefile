@@ -14,7 +14,8 @@
 GOLANG_VERSION := $(shell grep '^golang ' .tool-versions | awk '{print $$2}')
 GOLANGCI_LINT_VERSION := $(shell grep '^golangci-lint ' .tool-versions | awk '{print $$2}')
 HELM_VERSION := $(shell grep '^helm ' .tool-versions | awk '{print $$2}')
-ALPINE_VERSION := 3.24
+# Alpine is not a tool, so its version lives in the Dockerfile ARG default.
+ALPINE_VERSION := $(shell sed -n 's/^ARG ALPINE_VERSION=//p' Dockerfile)
 
 # ============================================================================
 # Git Information
