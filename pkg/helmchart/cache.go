@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -175,8 +176,10 @@ func (c *Cache) pullChart(repoURL, chart, version, destDir string) error {
 	if registry.IsOCI(repoURL) {
 		chartRef = fmt.Sprintf("%s/%s", strings.TrimSuffix(repoURL, "/"), chart)
 
-		// Set up OCI registry client
-		regClient, err := registry.NewClient(c.registryOpts...)
+		// Set up OCI registry client with the helm registry config
+		// ($HELM_REGISTRY_CONFIG, as in the helm CLI).
+		opts := append([]registry.ClientOption{registry.ClientOptCredentialsFile(settings.RegistryConfig)}, c.registryOpts...)
+		regClient, err := registry.NewClient(opts...)
 		if err != nil {
 			return fmt.Errorf("failed to create registry client: %w", err)
 		}
@@ -197,5 +200,6 @@ func ParseDependencies(chartYAMLPath string) ([]*chart.Dependency, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to load Chart.yaml: %w", err)
 	}
-	return metadata.Dependencies, nil
+	// An empty list entry ("dependencies:\n  -") loads as a nil pointer.
+	return slices.DeleteFunc(metadata.Dependencies, func(d *chart.Dependency) bool { return d == nil }), nil
 }

@@ -2,6 +2,7 @@ package helmchart
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -180,33 +181,76 @@ func (f *fakeOCIRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestCache_EnsureChart_OCIRegistry(t *testing.T) {
-	isolateHelmEnv(t)
+	const auth = "Basic dXNlcjpwYXNz" // user:pass
 
-	md, chartPath := packageTestChart(t, "envoy", "0.4.0")
-	chartBytes, err := os.ReadFile(chartPath)
-	require.NoError(t, err)
-
-	reg := newFakeOCIRegistry(t, "charts/envoy", "Basic dXNlcjpwYXNz", md, chartBytes)
-	srv := httptest.NewTLSServer(reg)
-	t.Cleanup(srv.Close)
-	host := strings.TrimPrefix(srv.URL, "https://")
-
-	// Credentials come from the helm registry config, as with `helm registry login`.
-	credsFile := filepath.Join(t.TempDir(), "config.json")
-	require.NoError(t, os.WriteFile(credsFile, []byte(`{"auths":{"`+host+`":{"auth":"dXNlcjpwYXNz"}}}`), 0o600))
-
-	cache, err := NewCache(t.TempDir())
-	require.NoError(t, err)
-	cache.registryOpts = []registry.ClientOption{
-		registry.ClientOptHTTPClient(srv.Client()),
-		registry.ClientOptCredentialsFile(credsFile),
+	tests := map[string]struct {
+		registryAuth string
+		credentials  string
+	}{
+		"credentials from the helm registry config": {
+			registryAuth: auth,
+			credentials:  `{"auths":{"%s":{"auth":"dXNlcjpwYXNz"}}}`,
+		},
+		// Helm 3 special-cased an empty config file; Helm 4 relies on oras-go
+		// (v2.7+) treating it as empty, so guard that.
+		"empty helm registry config, anonymous registry": {
+			registryAuth: "",
+			credentials:  "",
+		},
 	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			isolateHelmEnv(t)
 
-	dir, err := cache.EnsureChart("oci://"+host+"/charts/", "envoy", "0.4.0")
+			md, chartPath := packageTestChart(t, "envoy", "0.4.0")
+			chartBytes, err := os.ReadFile(chartPath)
+			require.NoError(t, err)
+
+			reg := newFakeOCIRegistry(t, "charts/envoy", tc.registryAuth, md, chartBytes)
+			srv := httptest.NewTLSServer(reg)
+			t.Cleanup(srv.Close)
+			host := strings.TrimPrefix(srv.URL, "https://")
+
+			credsFile := filepath.Join(t.TempDir(), "config.json")
+			credentials := tc.credentials
+			if credentials != "" {
+				credentials = fmt.Sprintf(credentials, host)
+			}
+			require.NoError(t, os.WriteFile(credsFile, []byte(credentials), 0o600))
+			t.Setenv("HELM_REGISTRY_CONFIG", credsFile)
+
+			cache, err := NewCache(t.TempDir())
+			require.NoError(t, err)
+			cache.registryOpts = []registry.ClientOption{registry.ClientOptHTTPClient(srv.Client())}
+
+			dir, err := cache.EnsureChart("oci://"+host+"/charts/", "envoy", "0.4.0")
+			require.NoError(t, err)
+			assertPulledChart(t, cache, dir, "envoy", "0.4.0")
+			assert.Positive(t, reg.served, "no authenticated registry requests")
+
+			_, err = cache.EnsureChart("oci://"+host+"/charts", "envoy", "9.9.9")
+			assert.ErrorContains(t, err, "envoy@9.9.9")
+		})
+	}
+}
+
+func TestParseDependencies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Chart.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`apiVersion: v2
+name: umbrella
+version: 1.0.0
+dependencies:
+  -
+  - name: redis
+    version: 1.2.3
+    repository: oci://registry.example.com/charts
+`), 0o600))
+
+	deps, err := ParseDependencies(path)
 	require.NoError(t, err)
-	assertPulledChart(t, cache, dir, "envoy", "0.4.0")
-	assert.Positive(t, reg.served, "no authenticated registry requests")
+	require.Len(t, deps, 1)
+	assert.Equal(t, chart.Dependency{Name: "redis", Version: "1.2.3", Repository: "oci://registry.example.com/charts"}, *deps[0])
 
-	_, err = cache.EnsureChart("oci://"+host+"/charts", "envoy", "9.9.9")
-	assert.ErrorContains(t, err, "envoy@9.9.9")
+	_, err = ParseDependencies(filepath.Join(t.TempDir(), "missing.yaml"))
+	assert.Error(t, err)
 }
