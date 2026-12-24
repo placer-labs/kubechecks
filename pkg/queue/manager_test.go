@@ -215,7 +215,7 @@ func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
 	}
 
 	cancel()
-	<-shutdownDone
+	require.ErrorIs(t, <-shutdownDone, context.Canceled)
 	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 }
 
