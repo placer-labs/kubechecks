@@ -172,7 +172,7 @@ func TestPublishAfterQueueCancelPostsNothing(t *testing.T) {
 		require.ErrorIs(t, ce.publish(cancelledBy(cause), time.Now()), cause)
 
 		reportCtx, stop := reportContext(cancelledBy(cause), false)
-		assert.Error(t, reportCtx.Err(), "the report context is done at once")
+		require.Error(t, reportCtx.Err(), "the report context is done at once")
 		stop()
 	}
 }
