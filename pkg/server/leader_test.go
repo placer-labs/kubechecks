@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -9,8 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
@@ -127,4 +132,29 @@ func TestNoElectionAfterShutdown(t *testing.T) {
 	leases, err := clientset.CoordinationV1().Leases("kubechecks").List(context.Background(), metav1.ListOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, leases.Items, "no lease taken")
+}
+
+// Without access to the Lease the replica keeps working: Start returns, the
+// catch-up waits for the lease, and nothing crashes.
+func TestLeaseForbidden(t *testing.T) {
+	clientset := fake.NewClientset()
+	clientset.PrependReactor("*", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "coordination.k8s.io", Resource: "leases"}, "kubechecks", errors.New("no RBAC"))
+	})
+	release := make(chan struct{})
+	r := newReplica(t, clientset, "a", release)
+	t.Cleanup(func() { close(release); r.stop() })
+	r.srv.runStartupTasks(context.Background())
+
+	time.Sleep(500 * time.Millisecond) // several retry periods
+	assert.Zero(t, r.catchUps.Load())
+}
+
+// When leader election can't be set up, the replica runs no startup tasks.
+func TestSkipStartupTasks(t *testing.T) {
+	client := vcsmocks.NewMockClient(t) // strict: no catch-up calls
+	srv := NewServer(container.Container{VcsClient: client, Config: config.ServerConfig{CatchupRepos: []string{"owner/repo"}}}, nil, nil)
+	srv.SkipStartupTasks()
+	srv.runStartupTasks(context.Background())
+	time.Sleep(100 * time.Millisecond)
 }

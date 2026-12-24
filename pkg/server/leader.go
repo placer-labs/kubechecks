@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 )
@@ -25,9 +26,19 @@ func (s *Server) UseLeaderElection(lock resourcelock.Interface) {
 	s.leaderLock = lock
 }
 
+// SkipStartupTasks keeps this replica from registering webhooks and catching
+// up, for when leader election is on but can't be set up: running them here
+// could duplicate the leader's.
+func (s *Server) SkipStartupTasks() {
+	s.skipStartupTasks = true
+}
+
 // runStartupTasks registers webhooks and catches up on missed pull requests,
 // on this replica or, with leader election, on the leader.
 func (s *Server) runStartupTasks(ctx context.Context) {
+	if s.skipStartupTasks {
+		return
+	}
 	if s.leaderLock == nil {
 		go func() {
 			if err := s.ensureWebhooks(ctx); err != nil {
@@ -58,6 +69,7 @@ func (s *Server) runStartupTasks(ctx context.Context) {
 // A replica that restarts while another holds the lease runs no catch-up:
 // the webhooks it would have missed went to the replicas still up.
 func (s *Server) lead(ctx context.Context) {
+	s.checkLeaseAccess(ctx)
 	for ctx.Err() == nil {
 		elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
 			Lock:            s.leaderLock,
@@ -93,3 +105,15 @@ func (s *Server) lead(ctx context.Context) {
 func (s *Server) leaseDuration() time.Duration { return cmp.Or(s.leaseTimings.lease, leaseDuration) }
 func (s *Server) renewDeadline() time.Duration { return cmp.Or(s.leaseTimings.renew, renewDeadline) }
 func (s *Server) retryPeriod() time.Duration   { return cmp.Or(s.leaseTimings.retry, retryPeriod) }
+
+// checkLeaseAccess reads the Lease once and says plainly when it can't: the
+// election keeps retrying quietly, and until it gets through no replica runs
+// the leader-only work. Checks are unaffected.
+func (s *Server) checkLeaseAccess(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, s.renewDeadline())
+	defer cancel()
+	if _, _, err := s.leaderLock.Get(ctx); err != nil && !apierrors.IsNotFound(err) {
+		log.Error().Err(err).Str("lease", s.leaderLock.Describe()).
+			Msg("cannot read the leader election Lease; checks run as usual, but webhook registration and the startup catch-up wait until it can be read (check the Lease RBAC and API access)")
+	}
+}
