@@ -3,7 +3,6 @@ package app_watcher
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"time"
 
 	appv1alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -95,8 +94,9 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetUpdated(old, new any) {
 
 	key := objectKey(new, "appsetwatcher", "updated")
 
-	// We want to update when any of Source or Sources parameters has changed
-	if !reflect.DeepEqual(oldApp.Spec.Template.Spec.GetSource(), newApp.Spec.Template.Spec.GetSource()) || !reflect.DeepEqual(oldApp.Spec.Template.Spec.GetSources(), newApp.Spec.Template.Spec.GetSources()) {
+	// The whole spec (generators and template), labels and annotations, but
+	// not status, which changes as the ApplicationSet is reconciled.
+	if objectChanged(&oldApp.ObjectMeta, &newApp.ObjectMeta, oldApp.Spec, newApp.Spec) {
 		log.Info().Str("key", key).Msg("appsetwatcher: onApplicationSetUpdated")
 		ctrl.vcsToArgoMap.UpdateAppSet(old.(*appv1alpha1.ApplicationSet), new.(*appv1alpha1.ApplicationSet))
 	}
@@ -118,12 +118,12 @@ func canProcessAppSet(obj any) (*appv1alpha1.ApplicationSet, bool) {
 	}
 
 	for _, src := range app.Spec.Template.Spec.GetSources() {
-		if isGitRepo(src.RepoURL) {
+		if src.RepoURL != "" {
 			return app, true
 		}
 	}
 
-	if isGitRepo(app.Spec.Template.Spec.GetSource().RepoURL) {
+	if app.Spec.Template.Spec.GetSource().RepoURL != "" {
 		return app, true
 	}
 

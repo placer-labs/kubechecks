@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,4 +144,37 @@ func TestCacheDoesNotRetryMissingLink(t *testing.T) {
 	}})
 	require.ErrorIs(t, err, vcs.ErrNoArchiveLink)
 	assert.Equal(t, 1, calls)
+}
+
+// Archives extracted by an earlier process are not tracked by this one, so
+// nothing would expire them: a new cache removes them, and leaves anything
+// else in the directory alone, including a running cache's archives.
+func TestNewCacheRemovesLeftoverArchives(t *testing.T) {
+	dir := t.TempDir()
+	sha1 := strings.Repeat("a", 40)
+	sha256 := strings.Repeat("b", 64)
+	for _, name := range []string{sha1, sha256, "keep", strings.Repeat("z", 40)} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, name, "x"), 0o700))
+	}
+
+	c, err := NewCache(Config{BaseDir: dir})
+	require.NoError(t, err)
+	live := filepath.Join(c.baseDir, sha1)
+	require.NoError(t, os.MkdirAll(live, 0o700))
+
+	other, err := NewCache(Config{BaseDir: dir})
+	require.NoError(t, err)
+	defer other.Shutdown()
+	assert.DirExists(t, live, "a running cache's archive was removed")
+
+	c.Shutdown()
+	again, err := NewCache(Config{BaseDir: dir})
+	require.NoError(t, err)
+	defer again.Shutdown()
+	assert.NoDirExists(t, live, "an archive of a cache that is gone was left")
+
+	assert.NoDirExists(t, filepath.Join(dir, sha1))
+	assert.NoDirExists(t, filepath.Join(dir, sha256))
+	assert.DirExists(t, filepath.Join(dir, "keep"))
+	assert.DirExists(t, filepath.Join(dir, strings.Repeat("z", 40)))
 }

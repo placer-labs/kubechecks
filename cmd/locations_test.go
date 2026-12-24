@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +29,59 @@ func (f *fakeCloner) Clone(_ context.Context, cloneUrl, branchName string) (*git
 }
 
 func (f *fakeCloner) Update(context.Context, *git.Repo) error { return nil }
+
+func (f *fakeCloner) Release(context.Context, *git.Repo) {}
+
+// sequenceCloner hands out a new directory, holding one file, on each Clone.
+type sequenceCloner struct {
+	t        *testing.T
+	mu       sync.Mutex
+	clones   int
+	released []string
+}
+
+func (c *sequenceCloner) Clone(_ context.Context, cloneUrl, _ string) (*git.Repo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clones++
+	dir := filepath.Join(c.t.TempDir(), fmt.Sprintf("clone-%d", c.clones))
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "policy.rego"), []byte(fmt.Sprint(c.clones)), 0o600); err != nil {
+		return nil, err
+	}
+	return &git.Repo{Directory: dir, CloneURL: cloneUrl}, nil
+}
+
+func (c *sequenceCloner) Update(context.Context, *git.Repo) error { return nil }
+
+func (c *sequenceCloner) Release(_ context.Context, repo *git.Repo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.released = append(c.released, repo.Directory)
+}
+
+// When a location's directory disappears, the refresh loop clones the repo
+// again into the same path the location points at, and releases the old repo.
+func TestMaybeCloneGitUrl_RecloneKeepsPath(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &sequenceCloner{t: t}
+
+	path, err := maybeCloneGitUrl(ctx, c, 10*time.Millisecond, "https://github.com/org/policies.git?subdir=sub", "")
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Dir(path)))
+
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(path, "policy.rego"))
+		return err == nil && string(data) == "2"
+	}, 5*time.Second, 10*time.Millisecond, "the location was not restored")
+	cancel()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	assert.Equal(t, []string{filepath.Dir(path)}, c.released)
+}
 
 func TestMaybeCloneGitUrl_NonGitUrl(t *testing.T) {
 	ctx := context.TODO()

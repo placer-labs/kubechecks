@@ -75,7 +75,7 @@ func TestAppSetSpecDiffForChange_DropsAppsUnrelatedToChangeList(t *testing.T) {
 	// The fix: narrow by the change list. Only the two service-a apps the
 	// PR actually added should surface, and they must surface as "added by
 	// AppSet" (the handover finding computeAppSetSpecDiff exists for).
-	findings := appSetSpecDiffForChange(logger, "prod-appset", headApps, baseApps, changeList, "master")
+	findings := appSetSpecDiffForChange(logger, "prod-appset", headApps, baseApps, changeList, "master", "")
 
 	assert.Len(t, findings, 2, "only the PR's own AppSet-generated apps should produce findings")
 	names := make(map[string]string, len(findings))
@@ -110,7 +110,7 @@ func TestAppSetSpecDiffForChange_KeepsLegitimateRemoval(t *testing.T) {
 
 	changeList := []string{"appset/legacy-service/variants/prod/values.yaml"}
 
-	findings := appSetSpecDiffForChange(logger, "prod-appset", headApps, baseApps, changeList, "master")
+	findings := appSetSpecDiffForChange(logger, "prod-appset", headApps, baseApps, changeList, "master", "")
 
 	assert.Len(t, findings, 1, "only the app whose value file the PR removed should surface")
 	assert.Equal(t, "legacy-service-prod", findings[0].AppName)

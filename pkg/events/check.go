@@ -99,7 +99,7 @@ type repoManager interface {
 
 func generateMatcher(ce *CheckEvent, repo *git.Repo) error {
 	log.Debug().Caller().Msg("using the argocd matcher")
-	m, err := affected_apps.NewArgocdMatcher(ce.ctr.VcsToArgoMap, repo)
+	m, err := affected_apps.NewArgocdMatcher(ce.ctr.VcsToArgoMap, repo, ce.pullRequest.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("failed to create argocd matcher: %w", err)
 	}
@@ -207,7 +207,7 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 			// the base branch floods the report with "removed by AppSet"
 			// findings for unrelated apps (see appSetSpecDiffForChange).
 			ce.appSetSpecFindings = append(ce.appSetSpecFindings,
-				appSetSpecDiffForChange(ce.logger, appSet.Name, apps, baseApps, ce.fileList, ce.pullRequest.BaseRef)...)
+				appSetSpecDiffForChange(ce.logger, appSet.Name, apps, baseApps, ce.fileList, ce.pullRequest.BaseRef, ce.pullRequest.DefaultBranch)...)
 
 			for _, a := range baseApps {
 				if _, stillGenerated := generatedNames[a.Name]; !stillGenerated {
@@ -238,7 +238,7 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 		// every app the AppSet generates (hundreds), since the matcher
 		// flagged the AppSet itself as affected. Structural changes to the
 		// AppSet still surface via the spec-diff findings collected above.
-		queued := filterAppsByChangeList(apps, ce.fileList, ce.pullRequest.BaseRef, ce.logger)
+		queued := filterAppsByChangeList(apps, ce.fileList, ce.pullRequest.BaseRef, ce.pullRequest.DefaultBranch, ce.logger)
 		ce.affectedItems.Applications = append(filtered, queued...)
 	}
 

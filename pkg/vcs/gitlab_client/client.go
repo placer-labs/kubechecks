@@ -159,7 +159,11 @@ func (c *Client) ParseHook(_ context.Context, r *http.Request, request []byte) (
 		}
 		switch event.ObjectAttributes.Action {
 		case gitlab.CommentEventActionCreate:
-			if strings.ToLower(event.ObjectAttributes.Note) == c.cfg.ReplanCommentMessage {
+			if strings.EqualFold(strings.TrimSpace(event.ObjectAttributes.Note), strings.TrimSpace(c.cfg.ReplanCommentMessage)) {
+				if state := mr.State; state == "closed" || state == "merged" {
+					log.Info().Str("state", state).Msg("ignoring Gitlab replan comment on a merge request that is not open")
+					return nilPr, vcs.ErrInvalidType
+				}
 				log.Info().Msgf("Got %s comment, Running again", c.cfg.ReplanCommentMessage)
 				return c.buildRepoFromComment(event), nil
 			} else {
@@ -194,12 +198,13 @@ func (c *Client) GetHookByUrl(ctx context.Context, repoName, webhookUrl string) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse repo url: %w", err)
 	}
-	webhooks, _, err := c.c.Projects.ListProjectHooks(pid, nil, gitlab.WithContext(ctx))
-	if err != nil {
-		return nil, fmt.Errorf("failed to list project webhooks: %w", err)
-	}
-
-	for _, hook := range webhooks {
+	opts := &gitlab.ListProjectHooksOptions{PerPage: 100}
+	for hook, err := range gitlab.Scan2(func(page gitlab.PaginationOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error) {
+		return c.c.Projects.ListProjectHooks(pid, opts, page, gitlab.WithContext(ctx))
+	}) {
+		if err != nil {
+			return nil, fmt.Errorf("failed to list project webhooks: %w", err)
+		}
 		if hook.URL == webhookUrl {
 			var events []string
 			// TODO: translate GL specific event names to VCS agnostic
@@ -395,15 +400,22 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 			return nil, fmt.Errorf("failed to list MR diffs from GitLab: %w", err)
 		}
 
+		add := func(filePath string) {
+			if filePath != "" && filePath != "/dev/null" && !filesSeen[filePath] {
+				allFiles = append(allFiles, filePath)
+				filesSeen[filePath] = true
+			}
+		}
 		for _, diff := range diffs {
 			// Use NewPath for added/modified files, OldPath for deleted files
 			filePath := diff.NewPath
 			if filePath == "" || filePath == "/dev/null" {
 				filePath = diff.OldPath
 			}
-			if filePath != "" && filePath != "/dev/null" && !filesSeen[filePath] {
-				allFiles = append(allFiles, filePath)
-				filesSeen[filePath] = true
+			add(filePath)
+			// a renamed file also affects the app that held it
+			if diff.RenamedFile {
+				add(diff.OldPath)
 			}
 		}
 
