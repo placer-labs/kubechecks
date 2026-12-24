@@ -1223,10 +1223,7 @@ func TestClient_DownloadArchive_GHEnterprise(t *testing.T) {
 
 	c := &Client{
 		googleClient: &GClient{PullRequests: mockPR},
-		cfg: config.ServerConfig{
-			VcsBaseUrl:   "https://github.example.com/api/v3",
-			VcsUploadUrl: "https://github.example.com/api/uploads",
-		},
+		apiBaseURL:   "https://github.example.com/api/v3/",
 		archiveRetry: fastRetry,
 	}
 

@@ -162,11 +162,6 @@ metadata:
 // Checking a pull request again hides the previous report. kubechecks does
 // that over GraphQL, which GitHub Enterprise Server serves at /api/graphql.
 func TestOutdatedReportHidden(t *testing.T) {
-	// TODO: drop once fixed. pkg/vcs/github_client/client.go hands VcsBaseUrl
-	// (the REST base, .../api/v3/) to githubv4.NewEnterpriseClient, which
-	// wants the GraphQL endpoint, so the lookup is POSTed to /api/v3/ and the
-	// old report stays visible.
-	knownBug(t, "graphql", "GraphQL is sent to the REST base URL on GitHub Enterprise")
 	e := loadEnv(t)
 	pr := e.openPR(t, prSpec{
 		Number: prNumber(6),
