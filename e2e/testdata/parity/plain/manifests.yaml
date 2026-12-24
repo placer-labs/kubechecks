@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: parity-plain
+data:
+  greeting: hello
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parity-plain
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: parity-plain
+  template:
+    metadata:
+      labels:
+        app: parity-plain
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

@@ -187,7 +187,7 @@ e2e-up: ## Create/update the e2e kind cluster without running the tests (E2E_SKI
 	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/setup.sh
 
 e2e-test: ## Run the e2e tests against a cluster from e2e-up
-	go test -tags e2e -count=1 -timeout 20m -v ./e2e/...
+	GRPC_ENFORCE_ALPN_ENABLED=false go test -tags e2e -count=1 -timeout 20m -v ./e2e/...
 
 e2e-logs: ## Collect e2e logs and the fake GitHub's recorded calls into e2e/.state/artifacts
 	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/collect.sh

@@ -29,6 +29,8 @@ type env struct {
 	fakeGH        string
 	kubechecks    string
 	webhookSecret string
+	argocdToken   string // kubechecks' Argo CD API token
+	kubeconfig    string // kubeconfig for the kind cluster
 }
 
 // loadEnv reads e2e/.state/env, written by e2e/scripts/setup.sh. Variables
@@ -56,6 +58,8 @@ func loadEnv(t *testing.T) env {
 		fakeGH:        get("E2E_FAKEGH_URL"),
 		kubechecks:    get("E2E_KUBECHECKS_URL"),
 		webhookSecret: get("E2E_WEBHOOK_SECRET"),
+		argocdToken:   get("E2E_ARGOCD_TOKEN"),
+		kubeconfig:    get("E2E_KUBECONFIG"),
 	}
 	if e.fakeGH == "" || e.kubechecks == "" || e.webhookSecret == "" {
 		t.Fatal("e2e environment not set up; run `make e2e` or e2e/scripts/setup.sh first")

@@ -36,6 +36,7 @@ type ServerConfig struct {
 	ArgoCDRepositoryInsecure        bool   `mapstructure:"argocd-repository-insecure"`
 	ArgoCDSendFullRepository        bool   `mapstructure:"argocd-send-full-repository"`
 	ArgoCDIncludeDotGit             bool   `mapstructure:"argocd-include-dot-git"`
+	ArgoCDManifestsViaAPI           bool   `mapstructure:"argocd-manifests-via-api"`
 	ArgoCDServerSideDiff            bool   `mapstructure:"argocd-server-side-diff"`
 	ArgoCDServerSideDiffConcurrency int64  `mapstructure:"argocd-server-side-diff-concurrency"`
 	ArgoCDServerSideDiffMaxBatchKB  int64  `mapstructure:"argocd-server-side-diff-max-batch-kb"`

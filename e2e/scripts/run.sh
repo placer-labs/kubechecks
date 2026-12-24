@@ -17,7 +17,9 @@ trap teardown EXIT
 
 "$ROOT/e2e/scripts/setup.sh" || { "$ROOT/e2e/scripts/collect.sh"; exit 1; }
 
-cd "$ROOT" && go test -tags e2e -count=1 -timeout 20m -v ${E2E_TEST_FLAGS:-} ./e2e/...
+# TestManifestsAPIParity dials the Argo CD repo-server in-process, which, as
+# for kubechecks in the cluster, needs gRPC's ALPN enforcement off.
+cd "$ROOT" && GRPC_ENFORCE_ALPN_ENABLED=false go test -tags e2e -count=1 -timeout 20m -v ${E2E_TEST_FLAGS:-} ./e2e/...
 rc=$?
 [[ $rc == 0 ]] || "$ROOT/e2e/scripts/collect.sh"
 exit $rc

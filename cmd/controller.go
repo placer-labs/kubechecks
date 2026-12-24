@@ -213,6 +213,8 @@ func init() {
 	boolFlag(flags, "argocd-repository-insecure", `True if you need to skip validating the grpc tls certificate.`,
 		newBoolOpts().withDefault(true))
 	boolFlag(flags, "argocd-send-full-repository", `Set to true if you want to try to send the full repository to ArgoCD when generating manifests.`)
+	boolFlag(flags, "argocd-manifests-via-api", `Render single-source apps through the Argo CD API (ApplicationService.GetManifestsWithFiles) instead of building the repo-server request in kubechecks. Needs the "applications, get" permission. Falls back to the repo-server for multi-source apps, external Helm charts, apps that differ from Argo CD's copy, an installation id, or output with Secrets. Set to false to always use the repo-server.`,
+		newBoolOpts().withDefault(true))
 	boolFlag(flags, "argocd-server-side-diff", `Ask the ArgoCD API to compute diffs with a server-side apply dry run, so fields set by defaulting or mutating webhooks stop showing as changes.`)
 	int64Flag(flags, "argocd-server-side-diff-concurrency", "Maximum concurrent server-side diff batches per application.",
 		newInt64Opts().withDefault(4))

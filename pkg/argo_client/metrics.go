@@ -23,6 +23,17 @@ var (
 		commonLabels,
 	)
 
+	// getManifestsPath counts renders by the Argo CD service that produced
+	// them: "api" (ApplicationService.GetManifestsWithFiles) or "repo_server".
+	getManifestsPath = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "kubechecks",
+			Name:      "get_manifests_path_total",
+			Help:      "Count of application manifest renders by path: api or repo_server",
+		},
+		append(commonLabels, "path"),
+	)
+
 	buckets = []float64{1, 30, 60, 300}
 
 	getManifestsDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -41,4 +52,5 @@ func init() {
 	r.MustRegister(getManifestsFailed)
 	r.MustRegister(getManifestsSuccess)
 	r.MustRegister(getManifestsDuration)
+	r.MustRegister(getManifestsPath)
 }

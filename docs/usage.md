@@ -10,6 +10,32 @@
 2. Github/Gitlab token (for authenticating to the repository)
 3. ArgoCD
 
+### Argo CD permissions
+
+`kubechecks` talks to the Argo CD API with the token in `KUBECHECKS_ARGOCD_API_TOKEN`. That token's
+account needs read access, including `get` on the applications it checks. Argo CD's built-in
+`role:readonly` grants it:
+
+```csv
+# argocd-rbac-cm policy.csv
+g, kubechecks, role:readonly
+```
+
+With `KUBECHECKS_ARGOCD_MANIFESTS_VIA_API` (on by default), single-source applications are rendered
+through Argo CD's `ApplicationService.GetManifestsWithFiles`, the API behind
+`argocd app manifests --local`. Argo CD checks `applications, get` on each application, builds the
+repo-server request itself (cluster version and API resources, Helm repositories and credentials,
+Kustomize settings, tracking method) and returns the manifests. If the token is denied, the check
+fails with an error that names the missing permission.
+
+Argo CD renders the application as it is stored, so `kubechecks` keeps building the repo-server
+request itself (`KUBECHECKS_ARGOCD_REPOSITORY_ENDPOINT`) for multi-source applications, external
+Helm charts, applications that are not in Argo CD or whose spec differs from Argo CD's copy (for
+example ones generated from a changed ApplicationSet), when Argo CD has an installation id, and when
+the output has a Secret, whose data the API masks. The
+`kubechecks_get_manifests_path_total{path="api"|"repo_server"}` metric counts renders by path. Set
+`KUBECHECKS_ARGOCD_MANIFESTS_VIA_API=false` to always use the repo-server.
+
 ### Helm Installation
 
 To get started, add the `kubechecks` repository to Helm:
@@ -134,6 +160,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_ARGOCD_API_PLAINTEXT`|Enable to use plaintext connections without TLS.|`false`|
 |`KUBECHECKS_ARGOCD_API_SERVER_ADDR`|ArgoCD API Server Address.|`argocd-server`|
 |`KUBECHECKS_ARGOCD_API_TOKEN`|ArgoCD API token.||
+|`KUBECHECKS_ARGOCD_MANIFESTS_VIA_API`|Render single-source apps through the Argo CD API (ApplicationService.GetManifestsWithFiles) instead of building the repo-server request in kubechecks. Needs the "applications, get" permission. Falls back to the repo-server for multi-source apps, external Helm charts, apps that differ from Argo CD's copy, an installation id, or output with Secrets. Set to false to always use the repo-server.|`true`|
 |`KUBECHECKS_ARGOCD_REPOSITORY_ENDPOINT`|Location of the argocd repository service endpoint.|`argocd-repo-server.argocd:8081`|
 |`KUBECHECKS_ARGOCD_REPOSITORY_INSECURE`|True if you need to skip validating the grpc tls certificate.|`true`|
 |`KUBECHECKS_ARGOCD_SEND_FULL_REPOSITORY`|Set to true if you want to try to send the full repository to ArgoCD when generating manifests.|`false`|

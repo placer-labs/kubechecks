@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-capabilities
+data:
+  greeting: {{ .Values.greeting | quote }}
+  releaseNamespace: {{ .Release.Namespace | quote }}
+  kubeVersion: {{ .Capabilities.KubeVersion.Version | quote }}
+  hasDeployment: {{ .Capabilities.APIVersions.Has "apps/v1/Deployment" | quote }}
+  hasApplication: {{ .Capabilities.APIVersions.Has "argoproj.io/v1alpha1/Application" | quote }}
+  isInstall: {{ .Release.IsInstall | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

@@ -22,9 +22,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/git"
+	"github.com/zapier/kubechecks/pkg/helmchart"
 	"github.com/zapier/kubechecks/pkg/kustomize"
 	"github.com/zapier/kubechecks/pkg/vcs"
-	"gopkg.in/yaml.v3"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
 
@@ -137,15 +137,17 @@ func isExternalHelmChart(source v1alpha1.ApplicationSource) bool {
 	return false
 }
 
-// appInstanceName returns the app instance name exactly as Argo CD records it in
+// AppInstanceName returns the app instance name exactly as Argo CD records it in
 // resource tracking ids. Under apps-in-any-namespace an Application living outside
 // the Argo CD controller namespace is qualified as `<appNamespace>_<appName>`, so
-// rendering with the bare name stamps every manifest with a tracking id that
-// disagrees with the live one and shows up as a spurious annotation diff.
-func (a *ArgoClient) appInstanceName(app v1alpha1.Application, argoSettings *settings.Settings) string {
+// using the bare name stamps every manifest with a tracking id that disagrees
+// with the live one and shows up as a spurious annotation diff. defaultNamespace
+// (kubechecks' --argocd-api-namespace) is used when the settings do not name the
+// controller namespace.
+func AppInstanceName(app v1alpha1.Application, argoSettings *settings.Settings, defaultNamespace string) string {
 	controllerNamespace := argoSettings.GetControllerNamespace()
 	if controllerNamespace == "" {
-		controllerNamespace = a.cfg.ArgoCDNamespace
+		controllerNamespace = defaultNamespace
 	}
 	return app.InstanceName(controllerNamespace)
 }
@@ -238,7 +240,7 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 		Repo:               repo,
 		Revision:           source.TargetRevision,
 		AppLabelKey:        argoSettings.AppLabelKey,
-		AppName:            a.appInstanceName(app, argoSettings),
+		AppName:            AppInstanceName(app, argoSettings, a.cfg.ArgoCDNamespace),
 		InstallationID:     argoSettings.GetInstallationID(),
 		Namespace:          app.Spec.Destination.Namespace,
 		ApplicationSource:  &source,
@@ -290,35 +292,9 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 			Str("repoURL", source.RepoURL).
 			Str("chart", source.Chart).
 			Msg("external Helm chart source detected; delegating to repo-server GenerateManifest")
+		getManifestsPath.WithLabelValues(app.Name, manifestsPathRepoServer).Inc()
 		return a.generateManifestForExternalChart(ctx, app, source, refs)
 	}
-
-	clusterCloser, clusterClient, err := a.GetClusterClient(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer pkg.WithErrorLogging(clusterCloser.Close, "failed to close connection")
-
-	clusterData, err := clusterClient.Get(ctx, &cluster.ClusterQuery{Name: app.Spec.Destination.Name, Server: app.Spec.Destination.Server})
-	if err != nil {
-		getManifestsFailed.WithLabelValues(app.Name).Inc()
-		return nil, errors.Wrap(err, "failed to get cluster")
-	}
-
-	settingsCloser, settingsClient, err := a.GetSettingsClient(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer pkg.WithErrorLogging(settingsCloser.Close, "failed to close connection")
-
-	log.Debug().Caller().Str("app", app.Name).Msg("get settings")
-	argoSettings, err := settingsClient.Get(ctx, &settings.SettingsQuery{})
-	if err != nil {
-		getManifestsFailed.WithLabelValues(app.Name).Inc()
-		return nil, errors.Wrap(err, "failed to get settings")
-	}
-
-	settingsMgr, argoDB := a.argoSettings()
 
 	var packageDir string
 
@@ -360,9 +336,57 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	}
 	defer tgzstream.CloseAndDelete(f)
 	log.Debug().Caller().Str("app", app.Name).Msgf("%d files compressed", filesWritten)
-	//if filesWritten == 0 {
-	//	return nil, fmt.Errorf("no files to send")
-	//}
+
+	if a.cfg.ArgoCDManifestsViaAPI {
+		manifests, ok, err := a.generateManifestsViaAPI(ctx, app, source, f, checksum)
+		if err != nil {
+			getManifestsFailed.WithLabelValues(app.Name).Inc()
+			return nil, err
+		}
+		if ok {
+			getManifestsPath.WithLabelValues(app.Name, manifestsPathAPI).Inc()
+			return manifests, nil
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("failed to rewind compressed files: %w", err)
+		}
+	}
+
+	getManifestsPath.WithLabelValues(app.Name, manifestsPathRepoServer).Inc()
+	return a.generateManifestsViaRepoServer(ctx, app, source, refs, f, checksum)
+}
+
+// generateManifestsViaRepoServer builds the repo-server request the way
+// argocd-server does and streams the compressed files to the repo-server.
+// Multi-source apps, ref sources and anything generateManifestsViaAPI declines
+// take this path.
+func (a *ArgoClient) generateManifestsViaRepoServer(ctx context.Context, app v1alpha1.Application, source v1alpha1.ApplicationSource, refs []v1alpha1.ApplicationSource, f *os.File, checksum string) ([]string, error) {
+	clusterCloser, clusterClient, err := a.GetClusterClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer pkg.WithErrorLogging(clusterCloser.Close, "failed to close connection")
+
+	clusterData, err := clusterClient.Get(ctx, &cluster.ClusterQuery{Name: app.Spec.Destination.Name, Server: app.Spec.Destination.Server})
+	if err != nil {
+		getManifestsFailed.WithLabelValues(app.Name).Inc()
+		return nil, errors.Wrap(err, "failed to get cluster")
+	}
+
+	settingsCloser, settingsClient, err := a.GetSettingsClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer pkg.WithErrorLogging(settingsCloser.Close, "failed to close connection")
+
+	log.Debug().Caller().Str("app", app.Name).Msg("get settings")
+	argoSettings, err := settingsClient.Get(ctx, &settings.SettingsQuery{})
+	if err != nil {
+		getManifestsFailed.WithLabelValues(app.Name).Inc()
+		return nil, errors.Wrap(err, "failed to get settings")
+	}
+
+	settingsMgr, argoDB := a.argoSettings()
 
 	closer, projectClient, err := a.client.NewProjectClient()
 	if err != nil {
@@ -411,7 +435,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 		Repo:               &v1alpha1.Repository{Repo: source.RepoURL},
 		Revision:           source.TargetRevision,
 		AppLabelKey:        argoSettings.AppLabelKey,
-		AppName:            a.appInstanceName(app, argoSettings),
+		AppName:            AppInstanceName(app, argoSettings, a.cfg.ArgoCDNamespace),
 		InstallationID:     argoSettings.GetInstallationID(),
 		Namespace:          app.Spec.Destination.Namespace,
 		ApplicationSource:  &source,
@@ -464,7 +488,13 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 		return nil, errors.Wrap(err, "failed to send metadata")
 	}
 
-	err = sendFile(ctx, stream, f)
+	err = sendFile(ctx, f, func(chunk []byte) error {
+		return stream.Send(&repoapiclient.ManifestRequestWithFiles{
+			Part: &repoapiclient.ManifestRequestWithFiles_Chunk{
+				Chunk: &repoapiclient.ManifestFileChunk{Chunk: chunk},
+			},
+		})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to send manifest stream file: %w", err)
 	}
@@ -478,6 +508,11 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	return response.Manifests, nil
 }
 
+// copyDir copies src into dst, overwriting files and copying the content of
+// symlinked files. os.CopyFS does neither: it fails with fs.ErrExist on files
+// that are already there (processLocalHelmDependency copies charts into an
+// already copied app dir) and recreates symlinks, which would dangle once a
+// link pointing outside the app dir is packaged.
 func copyDir(fs filesys.FileSystem, src, dst string) error {
 
 	if !fs.Exists(dst) {
@@ -576,32 +611,6 @@ func processLocalHelmDependency(
 	return nil
 }
 
-// parseChartYAML reads and parses a Chart.yaml file to extract dependencies
-func parseChartYAML(chartPath string) ([]struct {
-	Name       string `yaml:"name"`
-	Version    string `yaml:"version"`
-	Repository string `yaml:"repository"`
-}, error) {
-	content, err := os.ReadFile(chartPath)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to read Chart.yaml")
-	}
-
-	var chart struct {
-		Dependencies []struct {
-			Name       string `yaml:"name"`
-			Version    string `yaml:"version"`
-			Repository string `yaml:"repository"`
-		} `yaml:"dependencies"`
-	}
-
-	if err := yaml.Unmarshal(content, &chart); err != nil {
-		return nil, errors.Wrap(err, "failed to parse Chart.yaml")
-	}
-
-	return chart.Dependencies, nil
-}
-
 // packageApp packages an Argo CD application source and its dependencies into a temporary directory.
 // It copies the source files and processes both Kustomize and Helm dependencies.
 func packageApp(
@@ -655,7 +664,7 @@ func packageApp(
 		chartPath := filepath.Join(srcAppPath, "Chart.yaml")
 		if _, err := os.Stat(chartPath); err == nil {
 			log.Debug().Caller().Str("chartPath", chartPath).Msg("processing helm dependencies")
-			deps, err := parseChartYAML(chartPath)
+			deps, err := helmchart.ParseDependencies(chartPath)
 			if err != nil {
 				return "", errors.Wrap(err, "failed to parse Chart.yaml")
 			}
@@ -787,29 +796,21 @@ func splitRefFromPath(file string) (string, string, error) {
 	return match[1], match[2], nil
 }
 
-type sender interface {
-	Send(*repoapiclient.ManifestRequestWithFiles) error
-}
-
-func sendFile(ctx context.Context, sender sender, file *os.File) error {
+// sendFile streams file in 1 KiB chunks through send, as Argo CD's
+// util/manifeststream does. Its sendFile is unexported and tied to one message
+// type, and its exported helpers compress the directory themselves without an
+// exclusion list (kubechecks drops .git), so the loop lives here, shared by the
+// repo-server and API streams.
+func sendFile(ctx context.Context, file *os.File, send func(chunk []byte) error) error {
 	reader := bufio.NewReader(file)
 	chunk := make([]byte, 1024)
 	for {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("client stream context error: %w", err)
-			}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("client stream context error: %w", err)
 		}
 		n, err := reader.Read(chunk)
 		if n > 0 {
-			fr := &repoapiclient.ManifestRequestWithFiles{
-				Part: &repoapiclient.ManifestRequestWithFiles_Chunk{
-					Chunk: &repoapiclient.ManifestFileChunk{
-						Chunk: chunk[:n],
-					},
-				},
-			}
-			if e := sender.Send(fr); e != nil {
+			if e := send(chunk[:n]); e != nil {
 				return fmt.Errorf("error sending stream: %w", e)
 			}
 		}

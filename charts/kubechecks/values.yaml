@@ -2,6 +2,12 @@
 argocd:
   namespace: argocd
 
+  # The Argo CD account behind KUBECHECKS_ARGOCD_API_TOKEN needs `get` on the
+  # applications kubechecks checks (role:readonly grants it). With
+  # KUBECHECKS_ARGOCD_MANIFESTS_VIA_API (the default) single-source apps are
+  # rendered through the Argo CD API, which enforces that permission; see
+  # "Argo CD permissions" in docs/usage.md.
+
   # kubechecks generates the manifests it diffs by calling Argo CD's own
   # repo-server over gRPC (KUBECHECKS_ARGOCD_REPOSITORY_ENDPOINT). The argo-cd
   # chart puts a NetworkPolicy over that port admitting only four in-namespace
