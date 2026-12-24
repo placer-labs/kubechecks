@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -66,4 +67,33 @@ func TestGenerateApplications_UnsupportedGenerators(t *testing.T) {
 			assert.ErrorAs(t, err, &unsupported)
 		})
 	}
+}
+
+// An unsupported generator listed first must not hide a real error from a
+// generator after it: the real error is what gets reported.
+func TestGenerateApplications_RealErrorWinsOverUnsupported(t *testing.T) {
+	fakeClient := fake.NewClientBuilder().Build()
+	appset := argov1alpha1.ApplicationSet{
+		Spec: argov1alpha1.ApplicationSetSpec{
+			GoTemplate: true,
+			Generators: []argov1alpha1.ApplicationSetGenerator{
+				{Plugin: &argov1alpha1.PluginGenerator{}},
+				{List: &argov1alpha1.ListGenerator{Elements: []apiextensionsv1.JSON{{Raw: []byte(`{"name": "app1"}`)}}}},
+			},
+			Template: argov1alpha1.ApplicationSetTemplate{
+				ApplicationSetTemplateMeta: argov1alpha1.ApplicationSetTemplateMeta{Name: "{{ noSuchFunction .name }}"},
+				Spec: argov1alpha1.ApplicationSpec{
+					Project:     "default",
+					Source:      &argov1alpha1.ApplicationSource{RepoURL: "https://example.com/repo.git", Path: "."},
+					Destination: argov1alpha1.ApplicationDestination{Server: "https://kubernetes.default.svc"},
+				},
+			},
+		},
+	}
+
+	_, reason, err := generateApplications(appset, getGenerators(fakeClient, "argocd", nil), fakeClient)
+	require.Error(t, err)
+	_, unsupported := errors.AsType[UnsupportedGeneratorError](err)
+	assert.False(t, unsupported, "got %v", err)
+	assert.EqualValues(t, argov1alpha1.ApplicationSetReasonRenderTemplateParamsError, reason)
 }

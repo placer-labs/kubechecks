@@ -3,6 +3,7 @@ package generator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	argogenerator "github.com/argoproj/argo-cd/v3/applicationset/generators"
@@ -170,16 +171,27 @@ func generateApplications(applicationSetInfo argov1alpha1.ApplicationSet, g map[
 ) {
 	var res []argov1alpha1.Application
 	renderer := &utils.Render{}
-	var firstError error
+	// An unsupported generator is only reported when nothing else failed, so
+	// it can't hide a real error from a generator listed after it.
+	var firstError, firstUnsupported error
 	var applicationSetReason argov1alpha1.ApplicationSetReasonType
+	record := func(err error, reason argov1alpha1.ApplicationSetReasonType) {
+		if _, ok := errors.AsType[UnsupportedGeneratorError](err); ok {
+			if firstUnsupported == nil {
+				firstUnsupported = err
+			}
+			return
+		}
+		if firstError == nil {
+			firstError = err
+			applicationSetReason = reason
+		}
+	}
 
 	for _, requestedGenerator := range applicationSetInfo.Spec.Generators {
 		t, err := argogenerator.Transform(requestedGenerator, g, applicationSetInfo.Spec.Template, &applicationSetInfo, map[string]any{}, client)
 		if err != nil {
-			if firstError == nil {
-				firstError = err
-				applicationSetReason = argov1alpha1.ApplicationSetReasonApplicationParamsGenerationError
-			}
+			record(err, argov1alpha1.ApplicationSetReasonApplicationParamsGenerationError)
 			continue
 		}
 
@@ -192,20 +204,14 @@ func generateApplications(applicationSetInfo argov1alpha1.ApplicationSet, g map[
 					//logCtx.WithError(err).WithField("params", a.Params).WithField("generator", requestedGenerator).
 					//	Error("error generating application from params")
 
-					if firstError == nil {
-						firstError = err
-						applicationSetReason = argov1alpha1.ApplicationSetReasonRenderTemplateParamsError
-					}
+					record(err, argov1alpha1.ApplicationSetReasonRenderTemplateParamsError)
 					continue
 				}
 
 				if applicationSetInfo.Spec.TemplatePatch != nil {
 					patchedApplication, err := renderTemplatePatch(renderer, app, applicationSetInfo, p)
 					if err != nil {
-						if firstError == nil {
-							firstError = err
-							applicationSetReason = argov1alpha1.ApplicationSetReasonRenderTemplateParamsError
-						}
+						record(err, argov1alpha1.ApplicationSetReasonRenderTemplateParamsError)
 						continue
 					}
 
@@ -223,6 +229,9 @@ func generateApplications(applicationSetInfo argov1alpha1.ApplicationSet, g map[
 		//logCtx.WithField("generator", requestedGenerator).Debugf("apps from generator: %+v", res)
 	}
 
+	if firstError == nil && firstUnsupported != nil {
+		return res, argov1alpha1.ApplicationSetReasonApplicationParamsGenerationError, firstUnsupported
+	}
 	return res, applicationSetReason, firstError
 }
 
