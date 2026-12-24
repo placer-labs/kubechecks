@@ -2,13 +2,17 @@ name: pr_build
 
 on:
   pull_request:
+    # The binaries, the runtime image they go into, and the chart published
+    # alongside them. release-helm needs build-image, so a chart-only change
+    # rebuilds the image too.
     paths:
-      - '*'
-      - '*/**'
-      - '!README.md'
-      - '!COPYING.LGPL-3'
-      - '!.gitattributes'
-      - '!.gitignore'
+      - '.github/workflows/on_pull_request.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile.runtime'
+      - '.tool-versions'
+      - 'charts/**'
     types:
       - opened
       - reopened
