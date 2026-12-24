@@ -48,6 +48,13 @@ rbac:
   # keep those secrets elsewhere.
   clusterWideSecrets: false
 
+# With more than one replica, run webhook registration and the startup
+# catch-up (KUBECHECKS_CATCHUP_REPOS) on one replica only: the holder of a
+# Lease in the release namespace. Adds a Role and RoleBinding for Leases.
+# Checks run on whichever replica a webhook reaches either way.
+leaderElection:
+  enabled: false
+
 configMap:
   create: false
   env: {}

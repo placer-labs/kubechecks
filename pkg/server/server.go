@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog/log"
 	"github.com/ziflex/lecho/v3"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
 	"github.com/zapier/kubechecks/pkg/checks"
 	"github.com/zapier/kubechecks/pkg/container"
@@ -48,11 +49,18 @@ type Server struct {
 	readinessChecks []ReadinessCheck
 	shuttingDown    atomic.Bool
 
+	// leaderLock, when set, limits the startup tasks to the leader.
+	leaderLock resourcelock.Interface
+	// leaseTimings override the lease timings in tests.
+	leaseTimings struct{ lease, renew, retry time.Duration }
+
 	// mu guards the listeners, which Start creates in its own goroutine
 	// while Shutdown may run at any time.
 	mu    sync.Mutex
 	echo  *echo.Echo
 	admin *http.Server
+	// stopElection leaves the leader election, releasing the lease.
+	stopElection context.CancelFunc
 }
 
 // AdminAddrOff as --admin-addr disables the admin listener. An empty value
@@ -115,6 +123,15 @@ func (s *Server) BeginShutdown() {
 func (s *Server) Shutdown(ctx context.Context) error {
 	log.Info().Msg("shutting down server")
 	s.BeginShutdown()
+
+	// Hand the lease over now, so another replica takes on the startup
+	// tasks while this one drains.
+	s.mu.Lock()
+	stopElection := s.stopElection
+	s.mu.Unlock()
+	if stopElection != nil {
+		stopElection()
+	}
 
 	log.Info().Msg("shutting down queue workers")
 	queueErr := s.queueManager.Shutdown(ctx)
@@ -254,12 +271,7 @@ func (s *Server) Start(ctx context.Context) error {
 		}()
 	}
 
-	go func() {
-		if err := s.ensureWebhooks(ctx); err != nil {
-			log.Warn().Err(err).Msg("failed to create webhooks")
-		}
-	}()
-	go s.newCatchUp(0).run(ctx)
+	s.runStartupTasks(ctx)
 
 	log.Info().Msg("starting HTTP server on :8080")
 	if err := webhooks.Start(":8080"); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -161,6 +161,9 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_KUBERNETES_CONFIG`|Path to your kubernetes config file, used to monitor applications.||
 |`KUBECHECKS_KUBERNETES_TYPE`|Kubernetes Type One of eks, or local.|`local`|
 |`KUBECHECKS_LABEL_FILTER`|(Optional) If set, The label that must be set on an MR (as "kubechecks:<value>") for kubechecks to process the merge request webhook. Adding that label to an open MR checks it right away.||
+|`KUBECHECKS_LEADER_ELECTION`|Run webhook registration and the startup catch-up on one replica only, the holder of a Lease. Turn it on when running more than one replica. Needs a Role that allows managing Leases in the pod's namespace.|`false`|
+|`KUBECHECKS_LEADER_ELECTION_LEASE_NAME`|Name of the Lease used for leader election.|`kubechecks`|
+|`KUBECHECKS_LEADER_ELECTION_NAMESPACE`|Namespace of the Lease used for leader election.||
 |`KUBECHECKS_LOG_LEVEL`|Set the log output level. One of error, warn, info, debug, trace.|`info`|
 |`KUBECHECKS_MAX_COMMENTS_PER_CHECK`|Maximum number of comments posted per check run, 1 to 999. What does not fit is left out of the report, with a warning.|`999`|
 |`KUBECHECKS_MAX_CONCURRENT_CHECKS`|Number of concurrent checks to run.|`32`|

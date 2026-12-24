@@ -20,7 +20,7 @@ type catchUp struct {
 	client vcs.Client
 	repos  []string
 	// pendingStaleAfter is how old a pending status must be before its check
-	// can count as lost; 0 means any age.
+	// can count as lost; 0 means any age, and a negative value never.
 	pendingStaleAfter time.Duration
 	// pendingWait is how long a pending status must stay unchanged before
 	// its check counts as lost.

@@ -1,7 +1,7 @@
 apiVersion: v2
 name: kubechecks
 description: A Helm chart for kubechecks
-version: 5.0.1
+version: 5.1.0
 type: application
 kubeVersion: ">=1.23.0-0"
 maintainers:

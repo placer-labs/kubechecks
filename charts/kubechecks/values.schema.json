@@ -240,6 +240,15 @@
         }
       }
     },
+    "leaderElection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "rbac": {
       "type": "object",
       "additionalProperties": false,

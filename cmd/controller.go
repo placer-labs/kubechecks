@@ -90,6 +90,13 @@ var ControllerCmd = &cobra.Command{
 
 		// Create server
 		srv := server.NewServer(ctr, processors, aiReviewChecker)
+		if cfg.LeaderElection {
+			lock, err := newLeaseLock(cfg)
+			if err != nil {
+				log.Fatal().Err(err).Msg("failed to set up leader election")
+			}
+			srv.UseLeaderElection(lock)
+		}
 
 		// Gate /ready on the informer caches being synced. Until the
 		// app/appset watchers have completed their initial list, a webhook
@@ -226,6 +233,10 @@ func init() {
 	boolFlag(flags, "monitor-all-applications", "Monitor all applications in argocd automatically.",
 		newBoolOpts().withDefault(true))
 	boolFlag(flags, "ensure-webhooks", "Ensure that webhooks are created in repositories referenced by argo.")
+	boolFlag(flags, "leader-election", "Run webhook registration and the startup catch-up on one replica only, the holder of a Lease. Turn it on when running more than one replica. Needs a Role that allows managing Leases in the pod's namespace.")
+	stringFlag(flags, "leader-election-lease-name", "Name of the Lease used for leader election.",
+		newStringOpts().withDefault("kubechecks"))
+	stringFlag(flags, "leader-election-namespace", "Namespace of the Lease used for leader election. Defaults to the pod's namespace.")
 	stringSliceFlag(flags, "catchup-repos", "Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off.")
 	stringFlag(flags, "repo-refresh-interval", "Interval between static repo refreshes (for schemas and policies).",
 		newStringOpts().withDefault("5m"))

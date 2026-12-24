@@ -1,0 +1,79 @@
+suite: leader election
+
+templates:
+  - templates/leader-election-rbac.yaml
+  - templates/deployment.yaml
+
+values: [basics.min-values.yaml]
+
+tests:
+  - it: renders no Lease RBAC by default
+    template: templates/leader-election-rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: leaves leader election off by default
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION
+            value: "true"
+
+  - it: grants access to the release's Lease in its namespace
+    template: templates/leader-election-rbac.yaml
+    set:
+      leaderElection:
+        enabled: true
+    release:
+      name: kubechecks
+      namespace: tools
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: Role
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: tools
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["coordination.k8s.io"]
+              resources: ["leases"]
+              verbs: ["create"]
+            - apiGroups: ["coordination.k8s.io"]
+              resources: ["leases"]
+              resourceNames: ["kubechecks"]
+              verbs: ["get", "update"]
+        documentIndex: 0
+      - isKind:
+          of: RoleBinding
+        documentIndex: 1
+      - equal:
+          path: roleRef.name
+          value: kubechecks-leader-election
+        documentIndex: 1
+
+  - it: turns leader election on with the release's Lease name
+    template: templates/deployment.yaml
+    set:
+      leaderElection:
+        enabled: true
+    release:
+      name: kubechecks
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+            value: kubechecks

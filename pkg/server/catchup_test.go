@@ -49,6 +49,7 @@ func TestCatchUpQueuesPullRequestsWithoutResult(t *testing.T) {
 	}{
 		"any pending is lost":       {0, []int{1, 3, 4}},
 		"pending lost after 30 min": {30 * time.Minute, []int{1, 3}},
+		"pending never lost":        {-1, []int{1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := vcsmocks.NewMockClient(t)
