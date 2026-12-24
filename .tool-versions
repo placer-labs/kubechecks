@@ -4,7 +4,7 @@ helm 4.3.3
 helm-cr 1.6.1
 helm-ct 3.14.0
 kubeconform 0.8.0
-kustomize 5.8.0
+kustomize 5.8.2
 mockery 3.3.4
 tilt 0.33.2
 trivy 0.76.2
