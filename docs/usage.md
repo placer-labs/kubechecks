@@ -147,7 +147,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_ENABLE_CONFTEST`|Set to true to enable conftest policy checking of manifests.|`false`|
 |`KUBECHECKS_ENABLE_HOOKS_RENDERER`|Render hooks.|`true`|
 |`KUBECHECKS_ENABLE_KUBECONFORM`|Enable kubeconform checks.|`true`|
-|`KUBECHECKS_ENABLE_PPROF`|Serve Go pprof profiles on the admin listener at /debug/pprof/.|`false`|
+|`KUBECHECKS_ENABLE_PPROF`|Serve Go pprof profiles on the admin listener at /debug/pprof/. The process arguments (/debug/pprof/cmdline) are not served.|`false`|
 |`KUBECHECKS_ENABLE_PREUPGRADE`|Enable preupgrade checks.|`true`|
 |`KUBECHECKS_ENSURE_WEBHOOKS`|Ensure that webhooks are created in repositories referenced by argo.|`false`|
 |`KUBECHECKS_FALLBACK_K8S_VERSION`|Fallback target Kubernetes version for schema / upgrade checks.|`1.23.0`|

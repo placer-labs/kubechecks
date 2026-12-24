@@ -55,7 +55,7 @@ var ErrResourceMustHaveMetadata = errors.New("resource does not have metadata")
 var ErrResourceMustHaveName = errors.New("resource does not have name")
 
 func getFilenameFromRawManifest(manifest string) (string, error) {
-	resource := make(map[string]interface{})
+	resource := make(map[string]any)
 	if err := yaml.Unmarshal([]byte(manifest), &resource); err != nil {
 		return "", errors.Wrap(err, "failed to unmarshal resource")
 	}
@@ -65,7 +65,7 @@ func getFilenameFromRawManifest(manifest string) (string, error) {
 		return "", ErrResourceMustHaveKind
 	}
 
-	metadata, okMetadata := resource["metadata"].(map[string]interface{})
+	metadata, okMetadata := resource["metadata"].(map[string]any)
 	if !okMetadata {
 		return "", ErrResourceMustHaveMetadata
 	}

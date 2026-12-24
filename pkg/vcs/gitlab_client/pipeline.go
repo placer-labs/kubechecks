@@ -4,9 +4,7 @@ import (
 	"context"
 
 	"github.com/rs/zerolog/log"
-	"gitlab.com/gitlab-org/api/client-go"
-
-	"github.com/zapier/kubechecks/pkg"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 )
 
 func (c *Client) GetLastPipelinesForCommit(ctx context.Context, projectName string, commitSHA string) *gitlab.PipelineInfo {
@@ -17,7 +15,7 @@ func (c *Client) GetLastPipelinesForCommit(ctx context.Context, projectName stri
 		Msg("querying pipelines for commit")
 
 	pipelines, _, err := c.c.Pipelines.ListProjectPipelines(projectName, &gitlab.ListProjectPipelinesOptions{
-		SHA: pkg.Pointer(commitSHA),
+		SHA: new(commitSHA),
 	},
 		gitlab.WithContext(ctx),
 	)
@@ -71,7 +69,7 @@ func (c *Client) GetLastPipelinesForCommit(ctx context.Context, projectName stri
 }
 
 type PipelinesServices interface {
-	ListProjectPipelines(pid interface{}, opt *gitlab.ListProjectPipelinesOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.PipelineInfo, *gitlab.Response, error)
+	ListProjectPipelines(pid any, opt *gitlab.ListProjectPipelinesOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.PipelineInfo, *gitlab.Response, error)
 }
 
 type PipelinesService struct {

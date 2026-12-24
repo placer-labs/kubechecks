@@ -15,9 +15,8 @@ import (
 	giturls "github.com/chainguard-dev/git-urls"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 
-	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
@@ -228,10 +227,10 @@ func (c *Client) CreateHook(ctx context.Context, repoName, webhookUrl, webhookSe
 	}
 
 	_, glStatus, err := c.c.Projects.AddProjectHook(pid, &gitlab.AddProjectHookOptions{
-		URL:                 pkg.Pointer(webhookUrl),
-		MergeRequestsEvents: pkg.Pointer(true),
-		NoteEvents:          pkg.Pointer(true),
-		Token:               pkg.Pointer(webhookSecret),
+		URL:                 new(webhookUrl),
+		MergeRequestsEvents: new(true),
+		NoteEvents:          new(true),
+		Token:               new(webhookSecret),
 	}, gitlab.WithContext(ctx))
 
 	if err != nil && glStatus.StatusCode < http.StatusOK || glStatus.StatusCode >= http.StatusMultipleChoices {
@@ -385,10 +384,8 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 	filesSeen := make(map[string]bool) // Deduplicate files
 
 	opts := &gitlab.ListMergeRequestDiffsOptions{
-		ListOptions: gitlab.ListOptions{
-			PerPage: 100,
-			Page:    1,
-		},
+		PerPage: 100,
+		Page:    1,
 	}
 
 	for {
@@ -569,7 +566,7 @@ type MRReadiness struct {
 // - 400: conflicts or invalid state (permanent failure)
 // - 404: merge_ref not ready yet, GitLab still processing (retry)
 // - 429: rate limited (retry)
-func (c *Client) checkMRReadiness(ctx context.Context, projectID interface{}, mrIID int) MRReadiness {
+func (c *Client) checkMRReadiness(ctx context.Context, projectID any, mrIID int) MRReadiness {
 	// Query the merge_ref endpoint to check if merge is possible
 	// GET /projects/:id/merge_requests/:merge_request_iid/merge_ref
 	// See: https://docs.gitlab.com/api/merge_requests.html#merge-to-default-merge-ref-path

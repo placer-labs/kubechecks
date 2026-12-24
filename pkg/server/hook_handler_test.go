@@ -26,7 +26,7 @@ type ctxKey struct{}
 
 func hookContext(ctx context.Context) (echo.Context, *httptest.ResponseRecorder) {
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/hooks/github/project", strings.NewReader("{}")).WithContext(ctx)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/hooks/github/project", strings.NewReader("{}"))
 	return echo.New().NewContext(req, rec), rec
 }
 
@@ -91,7 +91,7 @@ func TestHookQueueFullPostOutlivesRequest(t *testing.T) {
 	}
 	require.True(t, full, "queue never filled")
 
-	assert.NoError(t, postErr)
+	require.NoError(t, postErr)
 	require.True(t, hasDeadline)
 	assert.WithinDuration(t, time.Now().Add(queueFullPostTimeout), postDeadline, 5*time.Second)
 }

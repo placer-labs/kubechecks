@@ -161,7 +161,7 @@ func init() {
 	stringFlag(flags, "admin-addr", "Address for the admin listener serving /live, /ready, /metrics and, with enable-pprof, /debug/pprof/. Keep it out of the Service and Ingress. \"off\" disables it.",
 		newStringOpts().
 			withDefault(":8081"))
-	boolFlag(flags, "enable-pprof", "Serve Go pprof profiles on the admin listener at /debug/pprof/.")
+	boolFlag(flags, "enable-pprof", "Serve Go pprof profiles on the admin listener at /debug/pprof/. The process arguments (/debug/pprof/cmdline) are not served.")
 	stringFlag(flags, "identifier", "Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances. When set, the commit status is named `kubechecks (<identifier>)` instead of `kubechecks`, so instances checking the same repository each keep their own status.",
 		newStringOpts().
 			withDefault(""))

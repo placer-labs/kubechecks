@@ -181,7 +181,7 @@ func TestPostArchiveErrorMessage(t *testing.T) {
 			ctx := tt.ctx()
 
 			err := m.PostArchiveErrorMessage(ctx, pr, tt.cloneErr)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 
 			calls := mockClient.Calls
 			assert.Len(t, calls, 1, "expected exactly one PostMessage call")
@@ -205,7 +205,7 @@ func TestPostArchiveErrorMessage(t *testing.T) {
 
 		m := newTestManager(mockClient)
 		err := m.PostArchiveErrorMessage(context.Background(), pr, fmt.Errorf("network error"))
-		assert.Error(t, err)
+		require.Error(t, err)
 		assert.Contains(t, err.Error(), "vcs unavailable")
 	})
 }

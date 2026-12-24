@@ -10,14 +10,13 @@ import (
 	"github.com/argoproj/argo-cd/v3/util/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func testRequestInputs() manifestRequestInputs {
 	return manifestRequestInputs{
 		settings: &settings.Settings{AppLabelKey: "app.kubernetes.io/instance", TrackingMethod: "annotation", InstallationID: "prod", ControllerNamespace: "argocd"},
 		cluster:  &v1alpha1.Cluster{Info: v1alpha1.ClusterInfo{ServerVersion: "1.33", APIVersions: []string{"apps/v1"}}},
-		project:  &v1alpha1.AppProject{ObjectMeta: metav1.ObjectMeta{Name: "team"}, Spec: v1alpha1.AppProjectSpec{SourceRepos: []string{"*"}}},
+		project:  &v1alpha1.AppProject{Name: "team", Spec: v1alpha1.AppProjectSpec{SourceRepos: []string{"*"}}},
 		kustomizeOptions: &v1alpha1.KustomizeOptions{
 			BuildOptions: "--enable-helm",
 			Versions:     []v1alpha1.KustomizeVersion{{Name: "v5.4", Path: "/custom-tools/kustomize-5.4"}},
@@ -31,9 +30,9 @@ func TestNewManifestRequest(t *testing.T) {
 	repo := &v1alpha1.Repository{Repo: src.RepoURL, Username: "bot"}
 
 	single := v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "argocd", Annotations: map[string]string{
+		Name: "app", Namespace: "argocd", Annotations: map[string]string{
 			v1alpha1.AnnotationKeyManifestGeneratePaths: ".;../shared",
-		}},
+		},
 		Spec: v1alpha1.ApplicationSpec{Project: "team", Source: &src, Destination: v1alpha1.ApplicationDestination{Namespace: "app-ns"}},
 	}
 	multi := single

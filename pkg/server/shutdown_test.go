@@ -26,7 +26,7 @@ func TestReadyFailsOnceShutdownBegins(t *testing.T) {
 	health := s.healthHandler()
 	probe := func(path string) int {
 		rec := httptest.NewRecorder()
-		health.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		health.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		return rec.Code
 	}
 
@@ -65,7 +65,7 @@ func TestHookAfterShutdown(t *testing.T) {
 			}, nil, nil, qm)
 
 			rec := httptest.NewRecorder()
-			c := echo.New().NewContext(httptest.NewRequest(http.MethodPost, "/hooks/github/project", strings.NewReader("{}")), rec)
+			c := echo.New().NewContext(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hooks/github/project", strings.NewReader("{}")), rec)
 			require.NoError(t, h.groupHandler(c))
 			assert.Equal(t, tt.wantCode, rec.Code)
 		})

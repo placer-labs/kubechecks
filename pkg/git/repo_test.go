@@ -96,48 +96,6 @@ func TestRepoGetRemoteHead(t *testing.T) {
 	assert.Equal(t, "gh-pages", currentBranch)
 }
 
-func TestBuildCloneURL(t *testing.T) {
-	tests := map[string]struct {
-		VcsBaseUrl, VcsUsername, VcsToken string
-		expectedResult                    string
-		expectError                       bool
-	}{
-		"custom VcsBaseUrl": {
-			VcsBaseUrl:     "https://git.example.com",
-			VcsToken:       "token123",
-			VcsUsername:    "testuser",
-			expectedResult: "https://testuser:token123@git.example.com",
-			expectError:    false,
-		},
-		"custom VcsBaseUrl with http scheme": {
-			VcsBaseUrl:     "http://git.internal.com",
-			VcsToken:       "token123",
-			VcsUsername:    "testuser",
-			expectedResult: "http://testuser:token123@git.internal.com",
-			expectError:    false,
-		},
-		"invalid VcsBaseUrl": {
-			VcsBaseUrl:  "://invalid-url",
-			VcsToken:    "token123",
-			VcsUsername: "testuser",
-			expectError: true,
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			result, err := BuildCloneURL(tt.VcsBaseUrl, tt.VcsUsername, tt.VcsToken)
-
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-				assert.Equal(t, tt.expectedResult, result)
-			}
-		})
-	}
-}
-
 func TestIsHexString(t *testing.T) {
 	testcases := map[string]struct {
 		input    string

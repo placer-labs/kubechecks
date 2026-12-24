@@ -14,7 +14,7 @@ import (
 )
 
 func TestRateLimitWait(t *testing.T) {
-	wait, limited := rateLimitWait(&github.AbuseRateLimitError{RetryAfter: github.Ptr(time.Minute)})
+	wait, limited := rateLimitWait(&github.AbuseRateLimitError{RetryAfter: new(time.Minute)})
 	assert.True(t, limited)
 	assert.Equal(t, time.Minute, wait)
 

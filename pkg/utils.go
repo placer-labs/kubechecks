@@ -11,10 +11,6 @@ var (
 	GitCommit = ""
 )
 
-func Pointer[T interface{}](item T) *T {
-	return &item
-}
-
 func WipeDir(dir string) {
 	log.Debug().Caller().Str("path", dir).Msg("wiping path")
 	if err := os.RemoveAll(dir); err != nil {

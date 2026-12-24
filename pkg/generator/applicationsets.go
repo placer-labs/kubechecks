@@ -54,7 +54,7 @@ func (c *gen) GenerateApplicationSetApps(ctx context.Context, appset argov1alpha
 
 	apps, appsetReason, err := generateApplications(appset, appSetGenerators, *ctr.KubeClientSet.ControllerClient())
 	if err != nil {
-		fmt.Printf("error generating applications: %v, appset reason: %v", err, appsetReason)
+		log.Error().Err(err).Str("appset_reason", fmt.Sprint(appsetReason)).Msg("error generating applications")
 		return nil, fmt.Errorf("error generating applications: %w", err)
 	}
 	return apps, nil
@@ -171,7 +171,7 @@ func generateApplications(applicationSetInfo argov1alpha1.ApplicationSet, g map[
 	var applicationSetReason argov1alpha1.ApplicationSetReasonType
 
 	for _, requestedGenerator := range applicationSetInfo.Spec.Generators {
-		t, err := argogenerator.Transform(requestedGenerator, g, applicationSetInfo.Spec.Template, &applicationSetInfo, map[string]interface{}{}, client)
+		t, err := argogenerator.Transform(requestedGenerator, g, applicationSetInfo.Spec.Template, &applicationSetInfo, map[string]any{}, client)
 		if err != nil {
 			if firstError == nil {
 				firstError = err
@@ -223,7 +223,7 @@ func generateApplications(applicationSetInfo argov1alpha1.ApplicationSet, g map[
 	return res, applicationSetReason, firstError
 }
 
-func renderTemplatePatch(r utils.Renderer, app *argov1alpha1.Application, applicationSetInfo argov1alpha1.ApplicationSet, params map[string]interface{}) (*argov1alpha1.Application, error) {
+func renderTemplatePatch(r utils.Renderer, app *argov1alpha1.Application, applicationSetInfo argov1alpha1.ApplicationSet, params map[string]any) (*argov1alpha1.Application, error) {
 	replacedTemplate, err := r.Replace(*applicationSetInfo.Spec.TemplatePatch, params, applicationSetInfo.Spec.GoTemplate, applicationSetInfo.Spec.GoTemplateOptions)
 	if err != nil {
 		return nil, fmt.Errorf("error replacing values in templatePatch: %w", err)
@@ -233,15 +233,15 @@ func renderTemplatePatch(r utils.Renderer, app *argov1alpha1.Application, applic
 }
 
 func getTempApplication(applicationSetTemplate argov1alpha1.ApplicationSetTemplate) *argov1alpha1.Application {
-	tmplApplication := argov1alpha1.Application{}
-	tmplApplication.Annotations = applicationSetTemplate.Annotations
-	tmplApplication.Labels = applicationSetTemplate.Labels
-	tmplApplication.Namespace = applicationSetTemplate.Namespace
-	tmplApplication.Name = applicationSetTemplate.Name
-	tmplApplication.Spec = applicationSetTemplate.Spec
-	tmplApplication.Finalizers = applicationSetTemplate.Finalizers
-	tmplApplication.APIVersion = "argoproj.io/v1alpha1"
-	tmplApplication.Kind = "Application"
+	tmplApplication := argov1alpha1.Application{
+		Annotations: applicationSetTemplate.Annotations,
+		Labels:      applicationSetTemplate.Labels,
+		Namespace:   applicationSetTemplate.Namespace,
+		Name:        applicationSetTemplate.Name,
+		Spec:        applicationSetTemplate.Spec,
+		Finalizers:  applicationSetTemplate.Finalizers,
+		APIVersion:  "argoproj.io/v1alpha1",
+		Kind:        "Application"}
 	return &tmplApplication
 }
 

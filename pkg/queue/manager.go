@@ -228,7 +228,11 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 	}
 }
 
-// startWorker processes check requests sequentially for this repository
+// startWorker processes check requests sequentially for this repository. It
+// takes no context on purpose: it outlives the webhook that started it, and
+// its checks run under the queue manager's root context.
+//
+//nolint:contextcheck // see above
 func (rq *RepoQueue) startWorker() {
 	defer rq.wg.Done()
 
@@ -498,17 +502,17 @@ func (qm *QueueManager) Shutdown(ctx context.Context) error {
 }
 
 // GetStats returns statistics about all queues
-func (qm *QueueManager) GetStats() map[string]interface{} {
+func (qm *QueueManager) GetStats() map[string]any {
 	qm.mu.RLock()
 	defer qm.mu.RUnlock()
 
-	stats := make(map[string]interface{})
+	stats := make(map[string]any)
 	stats["total_queues"] = len(qm.queues)
 
-	queues := make([]map[string]interface{}, 0, len(qm.queues))
+	queues := make([]map[string]any, 0, len(qm.queues))
 	for _, queue := range qm.queues {
 		queue.mu.Lock()
-		queueStats := map[string]interface{}{
+		queueStats := map[string]any{
 			"repo_url":     queue.repoURL,
 			"queue_length": len(queue.queue),
 			"queue_cap":    cap(queue.queue),
