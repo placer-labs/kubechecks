@@ -243,10 +243,18 @@ func TestAppsFromApplicationSetForDirMultiSource(t *testing.T) {
 				{RepoURL: "https://example.com/r", Path: "apps/one"},
 				{RepoURL: "https://example.com/r", Ref: "values"},
 			}},
+		}, {
+			// the chart source, which has no path, comes first
+			Name: "chart-first",
+			Spec: v1alpha1.ApplicationSpec{Sources: v1alpha1.ApplicationSources{
+				{RepoURL: "https://charts.example.com", Chart: "foo", TargetRevision: "1.0.0"},
+				{RepoURL: "https://example.com/r", Path: "apps/two"},
+			}},
 		}}},
 	}
 	_, apps, err := b.appsFromApplicationSetForDir(context.Background(), "apps/")
 	require.NoError(t, err)
-	require.Len(t, apps, 1)
+	require.Len(t, apps, 2)
 	assert.Equal(t, "apps/one", apps[0].Path)
+	assert.Equal(t, "apps/two", apps[1].Path)
 }

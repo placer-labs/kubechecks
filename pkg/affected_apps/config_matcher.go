@@ -150,7 +150,7 @@ func (b *ConfigMatcher) appsFromApplicationSetForDir(ctx context.Context, dir st
 			apps = append(apps, &repo_config.ArgoCdApplicationConfig{
 				Name:              app.Name,
 				Cluster:           app.Spec.Destination.Name,
-				Path:              app.Spec.GetSource().Path,
+				Path:              appPath(app.Spec),
 				EnableConfTest:    appset.EnableConfTest,
 				EnableKubeConform: appset.EnableKubeConform,
 				EnableKubePug:     appset.EnableKubePug,
@@ -204,4 +204,15 @@ func hasPathSuffix(p, suffix string) bool {
 func hasPathPrefix(p, prefix string) bool {
 	rest, ok := strings.CutPrefix(p, prefix)
 	return ok && (rest == "" || strings.HasPrefix(rest, "/") || strings.HasSuffix(prefix, "/"))
+}
+
+// appPath is the path of an Application's source, or for a multi-source one
+// of the first source that has a path; a Helm chart source has none.
+func appPath(spec v1alpha1.ApplicationSpec) string {
+	for _, source := range spec.GetSources() {
+		if source.Path != "" {
+			return source.Path
+		}
+	}
+	return spec.GetSource().Path
 }
