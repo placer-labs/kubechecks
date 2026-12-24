@@ -34,3 +34,25 @@ jobs:
 
       - name: Run actionlint
         run: go run "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_TOOL_VERSION}"
+
+  # TEMPORARY: deletes only this PR's own temporary chart (0.0.0-pr<N>, which
+  # pr_build re-pushes on every push) to learn why the chart DELETE 404s.
+  # Dropped before merge.
+  probe-chart-delete:
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          TAG: 0.0.0-pr${{ github.event.pull_request.number }}
+        run: |
+          base="orgs/$OWNER/packages/container"
+          id=$(gh api --paginate "$base/charts%2Fkubechecks/versions?per_page=100" \
+            --jq ".[] | select(.metadata.container.tags | index(\"$TAG\")) | .id")
+          echo "version id for $TAG: ${id:-none}"
+          for path in "kubechecks/versions/1" "charts%2Fkubechecks/versions/1" "charts/kubechecks/versions/$id" "charts%2Fkubechecks/versions/$id"; do
+            echo "== DELETE $path"
+            gh api --method DELETE "$base/$path" 2>&1 | tail -2 || true
+          done
