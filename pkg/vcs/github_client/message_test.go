@@ -27,7 +27,16 @@ type fakeIssues struct {
 	edited  map[int64]string
 	created []string
 	// status codes to fail the next calls with, 0 for no response at all
-	editFailures, createFailures []int
+	editFailures, createFailures, deleteFailures []int
+	deleted                                      []int64
+}
+
+func (f *fakeIssues) DeleteComment(_ context.Context, _, _ string, id int64) (*github.Response, error) {
+	if resp, err := failNext(&f.deleteFailures); err != nil {
+		return resp, err
+	}
+	f.deleted = append(f.deleted, id)
+	return nil, nil
 }
 
 func failNext(failures *[]int) (*github.Response, error) {
@@ -121,6 +130,33 @@ func TestUpdateMessage_GivesUp(t *testing.T) {
 			// a second attempt would have used up the 502
 			assert.Equal(t, []int{http.StatusBadGateway}, append(tc.issues.editFailures, tc.issues.createFailures...))
 			assert.Empty(t, tc.issues.created)
+		})
+	}
+}
+
+// A delete is repeated after a server error or no response, and a comment
+// that is already gone counts as deleted.
+func TestDeleteMessage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failures []int
+		wantErr  bool
+	}{
+		"deleted":                   {},
+		"retried after a 502":       {failures: []int{http.StatusBadGateway}},
+		"retried after no response": {failures: []int{0}},
+		"already gone":              {failures: []int{http.StatusNotFound}},
+		"forbidden is not retried":  {failures: []int{http.StatusForbidden}, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issues := &fakeIssues{deleteFailures: tc.failures}
+			err := newMessageClient(issues).DeleteMessage(context.Background(), testPR, 42)
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Empty(t, issues.deleted)
+				return
+			}
+			require.NoError(t, err)
+			assert.Empty(t, issues.deleteFailures)
 		})
 	}
 }

@@ -104,6 +104,35 @@ func (m *Message) WorstState() pkg.CommitState {
 	return state
 }
 
+// HasChanges reports whether the report has anything to show: an app that is
+// still in it and renders a section. When it is false, BuildComment comes
+// back with the "No changes" report.
+func (m *Message) HasChanges() bool {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	for app, results := range m.apps {
+		if m.isDeleted(app) {
+			continue
+		}
+		if rendersSection(results) {
+			return true
+		}
+	}
+	return false
+}
+
+// rendersSection reports whether an app gets a section in the report: a check
+// that came back with no changes takes the whole app out, unless one of its
+// results is Sticky.
+func rendersSection(results *AppResults) bool {
+	for _, check := range results.results {
+		if check.NoChangesDetected {
+			return hasSticky(results.results)
+		}
+	}
+	return true
+}
+
 func (m *Message) RemoveApp(app string) {
 	m.lock.Lock()
 	defer m.lock.Unlock()
@@ -245,7 +274,7 @@ func (m *Message) buildAppSections(appName string, results *AppResults, maxSecti
 		appState = pkg.WorstState(appState, check.State)
 	}
 
-	if noChangesDetected && !hasSticky(results.results) {
+	if noChangesDetected && !rendersSection(results) {
 		return nil
 	}
 

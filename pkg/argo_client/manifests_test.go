@@ -290,7 +290,7 @@ func TestRepoFilesCopyFile(t *testing.T) {
 	defer func() { _ = files.Close() }()
 
 	dest := t.TempDir()
-	require.NoError(t, files.copyFileTo("tempsrc1.txt", filepath.Join(dest, "subdir", "tempdest1.txt")))
+	require.NoError(t, files.copyFileTo("tempsrc1.txt", filepath.Join(dest, "subdir", "tempdest1.txt"), false))
 	data, err := os.ReadFile(filepath.Join(dest, "subdir", "tempdest1.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte("hello world"), data)
