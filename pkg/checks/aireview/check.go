@@ -347,7 +347,11 @@ func extractHelmValues(request checks.Request) string {
 	// Inline values
 	if src.Helm.Values != "" {
 		parts = append(parts, "# Inline values (spec.source.helm.values)")
-		parts = append(parts, addLineNumbers(src.Helm.Values))
+		if tools.ContainsSecret(src.Helm.Values) {
+			parts = append(parts, "(left out: it defines a Secret)")
+		} else {
+			parts = append(parts, addLineNumbers(src.Helm.Values))
+		}
 	}
 
 	// Value files — read from cloned repo if available, with line numbers
@@ -371,6 +375,10 @@ func extractHelmValues(request checks.Request) string {
 			}
 			// Include the file path that matches the PR's changed files list
 			relPath := filepath.Join(src.Path, vf)
+			if tools.ContainsSecret(string(data)) {
+				parts = append(parts, fmt.Sprintf("# Values file: %s (left out: it defines a Secret)", relPath))
+				continue
+			}
 			parts = append(parts, fmt.Sprintf("# Values file: %s (use this path and line numbers for post_suggestion)", relPath))
 			parts = append(parts, addLineNumbers(string(data)))
 		}

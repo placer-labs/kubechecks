@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -158,5 +159,27 @@ func TestBuildChangedFilesContentLeavesOutSecrets(t *testing.T) {
 	got := buildChangedFilesContent(checks.Request{Repo: &git.Repo{Directory: dir}, ChangedFiles: []string{"secret.yaml", "values.yaml"}})
 	assert.Contains(t, got, "### File: `secret.yaml`\n(left out: it defines a Secret)")
 	assert.NotContains(t, got, "c2VjcmV0")
+	assert.Contains(t, got, "replicas: 3")
+}
+
+// Helm values that define a Secret (e.g. through extraObjects) are named but
+// their content left out.
+func TestExtractHelmValuesLeavesOutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "app"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app", "secret-values.yaml"), []byte("extraObjects:\n  - apiVersion: v1\n    kind: Secret\n    stringData:\n      password: hunter2\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app", "values.yaml"), []byte("replicas: 3\n"), 0o644))
+
+	app := v1alpha1.Application{Spec: v1alpha1.ApplicationSpec{Source: &v1alpha1.ApplicationSource{
+		Path: "app",
+		Helm: &v1alpha1.ApplicationSourceHelm{
+			Values:     "extraObjects: [{kind: Secret, stringData: {token: inline-secret}}]",
+			ValueFiles: []string{"secret-values.yaml", "values.yaml"},
+		},
+	}}}
+	got := extractHelmValues(checks.Request{App: app, Repo: &git.Repo{Directory: dir}})
+	assert.NotContains(t, got, "hunter2")
+	assert.NotContains(t, got, "inline-secret")
+	assert.Contains(t, got, "# Values file: app/secret-values.yaml (left out: it defines a Secret)")
 	assert.Contains(t, got, "replicas: 3")
 }
