@@ -3,12 +3,13 @@ on:
   pull_request:
     paths:
       - '.github/**'
+      - '.tool-versions'
 
 permissions: {}
 
 jobs:
   lint-workflows:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -17,14 +18,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Parse tool versions
+        uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
+        with:
+          postfix: _tool_version
+
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version: "1.27.x"
+          go-version: ${{ env.GOLANG_TOOL_VERSION }}
           cache: false
 
       - name: Run zizmor
-        run: pipx run --spec zizmor==1.31.1 zizmor --offline --format=github .github/workflows
+        run: pipx run --spec "zizmor==${ZIZMOR_TOOL_VERSION}" zizmor --offline --format=github .github/workflows
 
       - name: Run actionlint
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+        run: go run "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_TOOL_VERSION}"

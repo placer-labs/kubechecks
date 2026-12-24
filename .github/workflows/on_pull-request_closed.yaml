@@ -6,17 +6,19 @@ on:
       - closed
 
 env:
-  FS_IMAGE: ghcr.io/${{ github.repository }}
   FS_TAG: 0.0.0-pr${{ github.event.pull_request.number }}
 
 permissions: {}
 
 jobs:
   remove-temp-image:
-    runs-on: ubuntu-24.04
+    # pr_build pushes the temporary image and chart only for pull requests from
+    # this repository, never from forks, so only those have anything to delete.
+    if: github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name
+    runs-on: ubuntu-26.04
     continue-on-error: true
 
-    # should match env.FS_TAG, in both pr-open.yaml and pr-close.yaml
+    # should match env.FS_TAG, in both on_pull_request.yaml and this file
     concurrency: pr-${{ github.event.pull_request.number }}
 
     permissions:
@@ -24,15 +26,31 @@ jobs:
       pull-requests: write
 
     steps:
-      - name: Delete all images without tags
+      # The packages pr_build pushed: ghcr.io/<owner>/kubechecks:<tag> and
+      # oci://ghcr.io/<owner>/charts/kubechecks:<tag>. Octokit URL-encodes the
+      # slash in charts/kubechecks.
+      - name: Delete the temporary image
+        id: image
+        continue-on-error: true
         uses: bots-house/ghcr-delete-image-action@3827559c68cb4dcdf54d813ea9853be6d468d3a4 # v1.1.0
         with:
-          owner: zapier
+          owner: ${{ github.repository_owner }}
           name: kubechecks
           token: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ env.FS_TAG }}
 
+      - name: Delete the temporary chart
+        id: chart
+        continue-on-error: true
+        uses: bots-house/ghcr-delete-image-action@3827559c68cb4dcdf54d813ea9853be6d468d3a4 # v1.1.0
+        with:
+          owner: ${{ github.repository_owner }}
+          name: charts/kubechecks
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ env.FS_TAG }}
+
       - uses: mshick/add-pr-comment@b8f338c590a895d50bcbfa6c5859251edc8952fc # v2.8.2
+        if: steps.image.outcome == 'success' && steps.chart.outcome == 'success'
         with:
           message: |
-            Temporary image deleted.
+            Temporary image and chart deleted.
