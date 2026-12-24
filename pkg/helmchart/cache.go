@@ -1,6 +1,8 @@
 package helmchart
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,7 +42,7 @@ func (c *Cache) EnsureChart(repoURL, chart, version string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	chartDir, err := c.chartPath(chart, version)
+	chartDir, err := c.chartPath(repoURL, chart, version)
 	if err != nil {
 		return "", err
 	}
@@ -101,8 +103,8 @@ func (c *Cache) EnsureChart(repoURL, chart, version string) (string, error) {
 }
 
 // ListFiles returns all file paths relative to the chart root.
-func (c *Cache) ListFiles(chart, version string) ([]string, error) {
-	chartDir, err := c.chartPath(chart, version)
+func (c *Cache) ListFiles(repoURL, chart, version string) ([]string, error) {
+	chartDir, err := c.chartPath(repoURL, chart, version)
 	if err != nil {
 		return nil, err
 	}
@@ -128,8 +130,8 @@ func (c *Cache) ListFiles(chart, version string) ([]string, error) {
 }
 
 // ReadFile reads a file from a cached chart.
-func (c *Cache) ReadFile(chart, version, path string) (string, error) {
-	chartDir, err := c.chartPath(chart, version)
+func (c *Cache) ReadFile(repoURL, chart, version, path string) (string, error) {
+	chartDir, err := c.chartPath(repoURL, chart, version)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +152,10 @@ func (c *Cache) ReadFile(chart, version, path string) (string, error) {
 	return string(data), nil
 }
 
-func (c *Cache) chartPath(chart, version string) (string, error) {
+// chartPath is where chart@version from repoURL is cached. Charts are kept
+// per repository: two repositories can publish different charts under the
+// same name and version.
+func (c *Cache) chartPath(repoURL, chart, version string) (string, error) {
 	// Sanitize to prevent path traversal via chart/version values
 	cleanChart := filepath.Clean(chart)
 	cleanVersion := filepath.Clean(version)
@@ -159,7 +164,8 @@ func (c *Cache) chartPath(chart, version string) (string, error) {
 		strings.Contains(cleanChart, "..") || strings.Contains(cleanVersion, "..") {
 		return "", fmt.Errorf("invalid chart %q or version %q: path traversal detected", chart, version)
 	}
-	return filepath.Join(c.cacheDir, cleanChart, cleanVersion), nil
+	repoKey := sha256.Sum256([]byte(strings.TrimSuffix(repoURL, "/")))
+	return filepath.Join(c.cacheDir, hex.EncodeToString(repoKey[:8]), cleanChart, cleanVersion), nil
 }
 
 func (c *Cache) pullChart(repoURL, chart, version, destDir string) error {
