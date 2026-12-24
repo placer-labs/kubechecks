@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,27 @@ func TestShutdownSettlesAIPlaceholder(t *testing.T) {
 		aiNote:      &msg.Message{NoteID: 43},
 	}
 	assert.ErrorIs(t, ce.settle(cancelledBy(pkg.ErrShuttingDown), context.Canceled), context.Canceled)
+}
+
+// With announce-no-changes off, a check that timed out keeps its comment:
+// the timeout note is news even when nothing else is.
+func TestPostReportKeepsTimedOutComment(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().MaxCommentLength().Return(65000)
+	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 42, mock.MatchedBy(func(chunks []string) bool {
+		return len(chunks) == 1 && strings.Contains(chunks[0], "timed out")
+	})).Return(nil).Once()
+
+	note := msg.NewMessage("repo", 1, 42, client)
+	note.AddNewApp(context.Background(), "app")
+	note.AddToAppMessage(context.Background(), "app", msg.Result{NoChangesDetected: true})
+	ce := &CheckEvent{
+		logger:  zerolog.Nop(),
+		vcsNote: note,
+		ctr:     container.Container{VcsClient: client, Config: config.ServerConfig{AnnounceNoChanges: false}},
+	}
+	require.NoError(t, ce.postReport(context.Background(), context.Background(), time.Now(), fmt.Sprintf(timedOutNote, "kubechecks again")))
 }
 
 // slowAggregator aggregates until ctx is done, like an LLM call that outlasts
@@ -176,4 +198,29 @@ func TestPublishAfterQueueCancelPostsNothing(t *testing.T) {
 		require.Error(t, reportCtx.Err(), "the report context is done at once")
 		stop()
 	}
+}
+
+// With announce-no-changes off, an empty AI review's placeholder is deleted;
+// when the delete fails it is updated instead, so it doesn't keep saying the
+// review is running.
+func TestPublishUpdatesAIPlaceholderWhenDeleteFails(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().MaxCommentLength().Return(65000)
+	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 42, mock.Anything).Return(nil).Once()
+	client.On("DeleteMessage", mock.Anything, mock.Anything, 43).Return(fmt.Errorf("bad gateway")).Once()
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 43, mock.Anything).Return(nil).Once()
+	client.On("CommitStatus", mock.Anything, mock.Anything, pkg.StateSuccess).Return(nil).Once()
+
+	note := msg.NewMessage("repo", 1, 42, client)
+	note.AddNewApp(context.Background(), "app")
+	note.AddToAppMessage(context.Background(), "app", msg.Result{State: pkg.StateSuccess, Summary: "diff"})
+	ce := &CheckEvent{
+		logger:      zerolog.Nop(),
+		pullRequest: vcs.PullRequest{SHA: "abc"},
+		ctr:         container.Container{VcsClient: client, Config: config.ServerConfig{AnnounceNoChanges: false}},
+		vcsNote:     note,
+		aiNote:      &msg.Message{NoteID: 43},
+	}
+	require.NoError(t, ce.publish(context.Background(), time.Now()))
 }
