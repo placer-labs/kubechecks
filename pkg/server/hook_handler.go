@@ -177,11 +177,11 @@ func (h *VCSHookHandler) passesLabelFilter(repo vcs.PullRequest) bool {
 	for _, label := range repo.Labels {
 		log.Debug().Caller().Str("check_label", label).Msg("checking label for match")
 		// Check if label starts with "kubechecks:"
-		if strings.HasPrefix(label, "kubechecks:") {
+		if strings.HasPrefix(label, vcs.FilterLabelPrefix) {
 			foundKubechecksLabel = true
 
 			// Get the remaining string after "kubechecks:"
-			remainingString := strings.TrimPrefix(label, "kubechecks:")
+			remainingString := strings.TrimPrefix(label, vcs.FilterLabelPrefix)
 			if remainingString == h.ctr.Config.LabelFilter {
 				log.Debug().Caller().Str("mr_label", label).Msg("label is match for our filter")
 				return true

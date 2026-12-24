@@ -51,6 +51,18 @@ func (c *Client) ParseHook(ctx context.Context, r *http.Request, request []byte)
 			}
 			log.Info().Str("action", p.GetAction()).Msg("handling Github base branch change from PR")
 			return c.buildRepoFromEvent(p), nil
+		case "labeled":
+			// Adding the filter label opts the PR in, so check it now
+			// rather than at the next push. Removing it (unlabeled) makes
+			// the PR fail the filter, and other labels change nothing.
+			if !vcs.IsFilterLabel(p.GetLabel().GetName(), c.cfg.LabelFilter) {
+				log.Info().Str("action", p.GetAction()).Msg("ignoring Github pull request label that is not the label filter")
+				return nilPr, vcs.ErrInvalidType
+			}
+			log.Info().Str("action", p.GetAction()).Str("label", p.GetLabel().GetName()).Msg("handling Github label filter added to PR")
+			pr := c.buildRepoFromEvent(p)
+			pr.LabelAdded = true
+			return pr, nil
 		default:
 			log.Info().Str("action", p.GetAction()).Msg("ignoring Github pull request event due to non commit based action")
 			return nilPr, vcs.ErrInvalidType

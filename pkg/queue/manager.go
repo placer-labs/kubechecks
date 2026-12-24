@@ -185,13 +185,14 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 	// accepted: during shutdown it would cancel a running check for a
 	// commit that will then not be checked either.
 	qm.mu.RLock()
-	sent, closing := false, qm.closing
+	sent, duplicate, closing := false, false, qm.closing
 	if !closing {
-		queue.supersede(params.PullRequest)
-		select {
-		case queue.queue <- request:
-			sent = true
-		default:
+		if duplicate = !queue.supersede(params.PullRequest); !duplicate {
+			select {
+			case queue.queue <- request:
+				sent = true
+			default:
+			}
 		}
 	}
 	qm.mu.RUnlock()
@@ -199,6 +200,13 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 	switch {
 	case closing:
 		return ErrShuttingDown
+	case duplicate:
+		log.Info().
+			Str("repo", params.PullRequest.CloneURL).
+			Int("check_id", params.PullRequest.CheckID).
+			Str("sha", params.PullRequest.SHA).
+			Msg("label filter added to a commit already being checked, not checking it twice")
+		return nil
 	case sent:
 		repoWorkerRequestsTotal.Inc()
 		repoWorkerQueueSize.WithLabelValues(repoKey).Set(float64(len(queue.queue)))
@@ -383,14 +391,20 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 }
 
 // supersede records pr.SHA as the commit to check for this PR and cancels a
-// running check for an older commit.
-func (rq *RepoQueue) supersede(pr vcs.PullRequest) {
+// running check for an older commit. It returns false, changing nothing, when
+// the filter label was added to a commit already queued or running: a PR
+// opened with the label on sends both an opened and a labeled event.
+func (rq *RepoQueue) supersede(pr vcs.PullRequest) bool {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
+	if latest, ok := rq.latestSHA[pr.CheckID]; ok && pr.LabelAdded && latest == pr.SHA {
+		return false
+	}
 	rq.latestSHA[pr.CheckID] = pr.SHA
 	if r, ok := rq.running[pr.CheckID]; ok && r.sha != pr.SHA {
 		r.cancel(pkg.ErrCheckSuperseded)
 	}
+	return true
 }
 
 func (rq *RepoQueue) begin(pr vcs.PullRequest) (context.Context, bool) {

@@ -209,3 +209,53 @@ func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
 	<-shutdownDone
 	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 }
+
+// A PR opened with the filter label on sends opened and labeled for the same
+// commit; the second doesn't check it again. A replan comment still does.
+func TestLabelAddedToCommitBeingCheckedIsNotCheckedTwice(t *testing.T) {
+	labeled := func(sha string) EnqueueParams {
+		p := prAt(sha)
+		p.PullRequest.LabelAdded = true
+		return p
+	}
+
+	started := make(chan vcs.PullRequest, 4)
+	release := make(chan struct{})
+	qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		started <- pr
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	assert.Equal(t, "one", (<-started).SHA)
+
+	require.NoError(t, qm.Enqueue(context.Background(), labeled("one")), "running commit")
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")), "replan")
+	require.NoError(t, qm.Enqueue(context.Background(), labeled("one")), "queued commit")
+	close(release)
+
+	pr := <-started
+	assert.False(t, pr.LabelAdded, "the replan runs")
+	select {
+	case pr := <-started:
+		t.Fatalf("commit %s checked again (label added: %v)", pr.SHA, pr.LabelAdded)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// Once nothing is queued or running for the commit, adding the label
+	// checks it.
+	require.Eventually(t, func() bool {
+		require.NoError(t, qm.Enqueue(context.Background(), labeled("one")))
+		select {
+		case pr := <-started:
+			return pr.LabelAdded
+		case <-time.After(50 * time.Millisecond):
+			return false
+		}
+	}, 5*time.Second, 10*time.Millisecond)
+}

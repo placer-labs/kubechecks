@@ -675,3 +675,56 @@ func TestBuildRepoKeepsTheMRPage(t *testing.T) {
 	comment.MergeRequest.URL = page
 	assert.Equal(t, page, c.buildRepoFromComment(&comment).URL)
 }
+
+// Adding the filter label checks the MR right away; other label changes, and
+// removing the filter label, don't.
+func TestParseHook_FilterLabel(t *testing.T) {
+	update := func(changes string) string {
+		return `{"object_kind":"merge_request","event_type":"merge_request",
+	"project":{"id":1,"name":"repo","path_with_namespace":"group/repo","git_http_url":"https://gitlab.com/group/repo.git","default_branch":"main"},
+	"object_attributes":{"iid":12,"action":"update","source_branch":"feature","target_branch":"main","source_project_id":1,"target_project_id":1,
+		"last_commit":{"id":"sha1"}},
+	"labels":[{"title":"kubechecks:prod"}],
+	"changes":` + changes + `}`
+	}
+	labels := func(previous, current string) string {
+		return `{"labels":{"previous":[` + previous + `],"current":[` + current + `]}}`
+	}
+	const (
+		prod    = `{"title":"kubechecks:prod"}`
+		staging = `{"title":"kubechecks:staging"}`
+		bug     = `{"title":"bug"}`
+	)
+	for name, tc := range map[string]struct {
+		body, filter string
+		handled      bool
+	}{
+		"filter label added":         {update(labels(bug, bug+","+prod)), "prod", true},
+		"filter label added first":   {update(labels("", prod)), "prod", true},
+		"other filter label added":   {update(labels("", staging)), "prod", false},
+		"unrelated label added":      {update(labels(prod, prod+","+bug)), "prod", false},
+		"filter label removed":       {update(labels(prod, "")), "prod", false},
+		"label added, no filter":     {update(labels("", `{"title":"kubechecks:"}`)), "", false},
+		"title changed":              {update(`{"title":{"previous":"a","current":"b"}}`), "prod", false},
+		"no label change, no oldrev": {update(`{}`), "prod", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Client{cfg: config.ServerConfig{LabelFilter: tc.filter}}
+			pr, err := parseGitlabHook(t, c, "Merge Request Hook", tc.body)
+			if !tc.handled {
+				assert.ErrorIs(t, err, vcs.ErrInvalidType)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 12, pr.CheckID)
+			assert.Equal(t, "sha1", pr.SHA)
+			assert.True(t, pr.LabelAdded)
+		})
+	}
+
+	// A push is not a label trigger, even when it comes with the label.
+	push := strings.Replace(update(labels("", prod)), `"action":"update",`, `"action":"update","oldrev":"sha0",`, 1)
+	pr, err := parseGitlabHook(t, &Client{cfg: config.ServerConfig{LabelFilter: "prod"}}, "Merge Request Hook", push)
+	require.NoError(t, err)
+	assert.False(t, pr.LabelAdded)
+}

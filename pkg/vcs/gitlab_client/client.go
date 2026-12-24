@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -142,6 +143,14 @@ func (c *Client) ParseHook(_ context.Context, r *http.Request, request []byte) (
 		case "update":
 			if event.ObjectAttributes.OldRev != "" && event.ObjectAttributes.OldRev != event.ObjectAttributes.LastCommit.ID {
 				return c.buildRepoFromEvent(event), nil
+			}
+			// Adding the filter label opts the MR in, so check it now rather
+			// than at the next push. A label update carries no oldrev.
+			if c.filterLabelAdded(event.Changes.Labels) {
+				log.Info().Msg("handling Gitlab label filter added to MR")
+				pr := c.buildRepoFromEvent(event)
+				pr.LabelAdded = true
+				return pr, nil
 			}
 			log.Trace().Msgf("Skipping update event sha didn't change")
 		case "open", "reopen":
@@ -303,6 +312,17 @@ func (c *Client) rejectFork(iid, sourceProjectID, targetProjectID int64) bool {
 	}
 	log.Info().Int64("mr", iid).Msg("ignoring merge request from a fork; set allow-fork-pull-requests to check it")
 	return true
+}
+
+// filterLabelAdded reports whether a merge request update added the label
+// filter's label.
+func (c *Client) filterLabelAdded(changes gitlab.EventChangesLabels) bool {
+	hasFilterLabel := func(labels []*gitlab.EventLabel) bool {
+		return slices.ContainsFunc(labels, func(l *gitlab.EventLabel) bool {
+			return l != nil && vcs.IsFilterLabel(l.Title, c.cfg.LabelFilter)
+		})
+	}
+	return hasFilterLabel(changes.Current) && !hasFilterLabel(changes.Previous)
 }
 
 func (c *Client) buildRepoFromEvent(event *gitlab.MergeEvent) vcs.PullRequest {
