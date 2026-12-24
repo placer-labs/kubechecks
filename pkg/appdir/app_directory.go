@@ -1,6 +1,7 @@
 package appdir
 
 import (
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -261,9 +262,7 @@ func (d *AppDirectory) RemoveApp(app v1alpha1.Application) {
 
 func mergeMaps[T any](first map[string]T, second map[string]T, combine func(T, T) T) map[string]T {
 	result := make(map[string]T)
-	for key, value := range first {
-		result[key] = value
-	}
+	maps.Copy(result, first)
 	for key, value := range second {
 		exist, ok := result[key]
 		if ok {

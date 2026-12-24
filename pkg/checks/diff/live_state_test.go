@@ -117,7 +117,7 @@ func TestDiffWithComparisonErrorLiveState(t *testing.T) {
 			var rendered strings.Builder
 			require.NoError(t, addResourceDiffToMessage(context.Background(), &rendered, "/ConfigMap app/settings", items[0], diffRes, nil))
 			var changes []string
-			for _, line := range strings.Split(rendered.String(), "\n") {
+			for line := range strings.SplitSeq(rendered.String(), "\n") {
 				if (strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")) &&
 					!strings.HasPrefix(line, "---") && !strings.HasPrefix(line, "+++") {
 					changes = append(changes, line)

@@ -64,8 +64,8 @@ func filterDiffSections(diff string) string {
 func extractKindFromDiffHeader(section string) string {
 	// Take the first line (the header)
 	header := section
-	if idx := strings.IndexByte(section, '\n'); idx >= 0 {
-		header = section[:idx]
+	if before, _, ok := strings.Cut(section, "\n"); ok {
+		header = before
 	}
 	// Header is "{Group}/{Kind} {Namespace}/{Name} ======"
 	// Split on space to get "{Group}/{Kind}"
@@ -75,8 +75,8 @@ func extractKindFromDiffHeader(section string) string {
 	}
 	groupKind := parts[0]
 	// Split on "/" to get Kind (last segment)
-	if idx := strings.LastIndex(groupKind, "/"); idx >= 0 {
-		return groupKind[idx+1:]
+	if _, kind, ok := strings.CutLast(groupKind, "/"); ok {
+		return kind
 	}
 	return groupKind
 }

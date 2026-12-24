@@ -205,7 +205,7 @@ test-coverage: ## Run Go tests with coverage
 lint: ## Run golangci-lint
 	@echo "==> Running golangci-lint..."
 	@which golangci-lint >/dev/null 2>&1 || \
-		(echo "Error: golangci-lint not found. Install with: go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest" && exit 1)
+		(echo "Error: golangci-lint not found. Install with: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)" && exit 1)
 	golangci-lint run --timeout 15m --verbose
 
 vulncheck: ## Fail on vulnerable functions the code calls (see hacks/govulncheck.sh)
@@ -302,7 +302,7 @@ dev-setup: ## Setup development environment
 		echo "✅ golangci-lint already installed ($$(golangci-lint version --format short 2>/dev/null || golangci-lint --version | head -1))"; \
 	else \
 		echo "Installing golangci-lint@v$(GOLANGCI_LINT_VERSION)..."; \
-		go install github.com/golangci/golangci-lint/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION); \
+		go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION); \
 		echo "✅ golangci-lint installed"; \
 	fi
 	@echo ""

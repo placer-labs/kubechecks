@@ -132,10 +132,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	}
 
 	// Log actual data received (first 16 bytes as hex for debugging)
-	previewLen := 16
-	if len(data) < previewLen {
-		previewLen = len(data)
-	}
+	previewLen := min(len(data), 16)
 	log.Debug().
 		Caller().
 		Str("url", archiveURL).

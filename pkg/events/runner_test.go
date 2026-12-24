@@ -23,7 +23,7 @@ func TestNewRunnerCarriesTheCheckout(t *testing.T) {
 		nil, nil, zerolog.Nop(), nil, nil, nil, repo,
 	)
 
-	assert.Same(t, repo, runner.Request.Repo)
+	assert.Same(t, repo, runner.Repo)
 }
 
 func TestNewRunnerToleratesNoCheckout(t *testing.T) {
@@ -32,5 +32,5 @@ func TestNewRunnerToleratesNoCheckout(t *testing.T) {
 		nil, nil, zerolog.Nop(), nil, nil, nil, nil,
 	)
 
-	assert.Nil(t, runner.Request.Repo)
+	assert.Nil(t, runner.Repo)
 }

@@ -325,7 +325,7 @@ func (m *Manager) PostArchiveErrorMessage(ctx context.Context, pr vcs.PullReques
 	postCtx := ctx
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
-		postCtx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+		postCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 	}
 
@@ -355,7 +355,7 @@ func extractSHAFromArchiveURL(archiveURL string) (string, error) {
 		}
 		parts := strings.Split(archiveURL, marker)
 		// Strip any query string that may follow the SHA.
-		sha := strings.SplitN(parts[len(parts)-1], "?", 2)[0]
+		sha, _, _ := strings.Cut(parts[len(parts)-1], "?")
 		if sha == "" {
 			return "", fmt.Errorf("empty SHA extracted from archive URL: %s", archiveURL)
 		}
@@ -390,7 +390,7 @@ func extractSHAFromArchiveURL(archiveURL string) (string, error) {
 		}
 
 		// Get SHA (handle case where there might be more query params after)
-		sha := strings.Split(parts[1], "&")[0]
+		sha, _, _ := strings.Cut(parts[1], "&")
 
 		if sha == "" {
 			return "", fmt.Errorf("empty SHA extracted from archive URL: %s", archiveURL)

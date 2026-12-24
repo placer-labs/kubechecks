@@ -21,7 +21,7 @@ import (
 )
 
 // MockGitHubMethod is a generic function to mock GitHub client methods
-func MockGitHubMethod(methodName string, returns []interface{}) *GClient {
+func MockGitHubMethod(methodName string, returns []any) *GClient {
 	mockClient := new(githubMocks.MockRepositoriesServices)
 	mockClient.On(methodName, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(returns...)
 
@@ -46,7 +46,7 @@ func seqOf[T any](items []T, err error) iter.Seq2[T, error] {
 }
 
 // MockGitHubPullRequestMethod is a generic function to mock GitHub client methods
-func MockGitHubPullRequestMethod(methodName string, returns []interface{}) *GClient {
+func MockGitHubPullRequestMethod(methodName string, returns []any) *GClient {
 	mockClient := new(githubMocks.MockPullRequestsServices)
 	mockClient.On(methodName, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(returns...)
 
@@ -81,7 +81,6 @@ func TestParseRepo(t *testing.T) {
 	}
 
 	for _, tc := range testcases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			owner, repo, err := parseRepo(tc.input)
 			require.NoError(t, err)
@@ -116,7 +115,7 @@ func TestClient_CreateHook(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("CreateHook",
-					[]interface{}{
+					[]any{
 						&github.Hook{},
 						&github.Response{Response: &http.Response{StatusCode: http.StatusOK}},
 						nil}),
@@ -140,7 +139,7 @@ func TestClient_CreateHook(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("CreateHook",
-					[]interface{}{
+					[]any{
 						nil,
 						&github.Response{Response: &http.Response{StatusCode: http.StatusBadRequest}},
 						fmt.Errorf("mock bad request")}),
@@ -164,7 +163,7 @@ func TestClient_CreateHook(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("CreateHook",
-					[]interface{}{
+					[]any{
 						nil,
 						nil,
 						fmt.Errorf("mock network error")}),
@@ -223,14 +222,14 @@ func TestClient_GetHookByUrl(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("ListHooksIter",
-					[]interface{}{
+					[]any{
 						seqOf[*github.Hook]([]*github.Hook{
 							{
 								Config: &github.HookConfig{
-									ContentType: github.Ptr("json"),
-									InsecureSSL: github.Ptr("0"),
-									URL:         github.Ptr("https://dummywebhooks.local"),
-									Secret:      github.Ptr("dummy-webhook-secret"),
+									ContentType: new("json"),
+									InsecureSSL: new("0"),
+									URL:         new("https://dummywebhooks.local"),
+									Secret:      new("dummy-webhook-secret"),
 								},
 								Events: []string{"pull_request"},
 							},
@@ -259,14 +258,14 @@ func TestClient_GetHookByUrl(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("ListHooksIter",
-					[]interface{}{
+					[]any{
 						seqOf[*github.Hook]([]*github.Hook{
 							{
 								Config: &github.HookConfig{
-									ContentType: github.Ptr("json"),
-									InsecureSSL: github.Ptr("0"),
-									URL:         github.Ptr("https://differentwebhook.local"),
-									Secret:      github.Ptr("dummy-webhook-secret"),
+									ContentType: new("json"),
+									InsecureSSL: new("0"),
+									URL:         new("https://differentwebhook.local"),
+									Secret:      new("dummy-webhook-secret"),
 								},
 								Events: []string{"pull_request"},
 							},
@@ -292,7 +291,7 @@ func TestClient_GetHookByUrl(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("ListHooksIter",
-					[]interface{}{
+					[]any{
 						seqOf[*github.Hook](nil,
 							nil)}),
 				cfg: config.ServerConfig{
@@ -315,7 +314,7 @@ func TestClient_GetHookByUrl(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubMethod("ListHooksIter",
-					[]interface{}{
+					[]any{
 						seqOf[*github.Hook](nil,
 							fmt.Errorf("mock bad request"))}),
 				cfg: config.ServerConfig{
@@ -375,10 +374,10 @@ func TestClient_buildRepoFromComment_HappyPath(t *testing.T) {
 			fields: fields{
 				shurcoolClient: nil,
 				googleClient: MockGitHubPullRequestMethod("Get",
-					[]interface{}{
+					[]any{
 						&github.PullRequest{
 							ID:     nil,
-							Number: github.Ptr(123),
+							Number: new(123),
 							Labels: []*github.Label{
 								{
 									Name: "test label1",
@@ -388,25 +387,25 @@ func TestClient_buildRepoFromComment_HappyPath(t *testing.T) {
 								},
 							},
 							Head: &github.PullRequestBranch{
-								Ref: github.Ptr("new-feature"),
-								SHA: github.Ptr("dummySHAHead"),
+								Ref: new("new-feature"),
+								SHA: new("dummySHAHead"),
 								Repo: &github.Repository{
-									CloneURL:      github.Ptr("https://github.com/fork/kubechecks/"),
-									DefaultBranch: github.Ptr("fork-main"),
-									FullName:      github.Ptr("fork/kubechecks"),
-									Owner:         &github.User{Login: github.Ptr("fork")},
-									Name:          github.Ptr("kubechecks"),
+									CloneURL:      new("https://github.com/fork/kubechecks/"),
+									DefaultBranch: new("fork-main"),
+									FullName:      new("fork/kubechecks"),
+									Owner:         &github.User{Login: new("fork")},
+									Name:          new("kubechecks"),
 								},
 							},
 							Base: &github.PullRequestBranch{
-								Ref: github.Ptr("main"),
-								SHA: github.Ptr("dummySHABase"),
+								Ref: new("main"),
+								SHA: new("dummySHABase"),
 								Repo: &github.Repository{
-									CloneURL:      github.Ptr("https://github.com/zapier/kubechecks/"),
-									DefaultBranch: github.Ptr("main"),
-									FullName:      github.Ptr("zapier/kubechecks"),
-									Owner:         &github.User{Login: github.Ptr("zapier")},
-									Name:          github.Ptr("kubechecks"),
+									CloneURL:      new("https://github.com/zapier/kubechecks/"),
+									DefaultBranch: new("main"),
+									FullName:      new("zapier/kubechecks"),
+									Owner:         &github.User{Login: new("zapier")},
+									Name:          new("kubechecks"),
 								},
 							},
 						},
@@ -421,19 +420,19 @@ func TestClient_buildRepoFromComment_HappyPath(t *testing.T) {
 				context: context.TODO(),
 				comment: &github.IssueCommentEvent{
 					Issue: &github.Issue{
-						URL:    github.Ptr("https://github.com/zapier/kubechecks/pull/250"),
-						Number: github.Ptr(250),
+						URL:    new("https://github.com/zapier/kubechecks/pull/250"),
+						Number: new(250),
 						Repository: &github.Repository{
-							Name: github.Ptr("kubechecks"),
+							Name: new("kubechecks"),
 							Owner: &github.User{
-								Name: github.Ptr("zapier"),
+								Name: new("zapier"),
 							},
 						},
 					},
 					Repo: &github.Repository{
-						DefaultBranch: github.Ptr("main"),
-						Name:          github.Ptr("kubechecks"),
-						FullName:      github.Ptr("zapier/kubechecks"),
+						DefaultBranch: new("main"),
+						Name:          new("kubechecks"),
+						FullName:      new("zapier/kubechecks"),
 					},
 				},
 			},
@@ -626,7 +625,7 @@ func TestClient_VerifyHook(t *testing.T) {
 			secret:  "",
 			payload: "test payload",
 			setupReq: func() *http.Request {
-				req, _ := http.NewRequest("POST", "/webhook", strings.NewReader("test payload"))
+				req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "/webhook", strings.NewReader("test payload"))
 				return req
 			},
 			wantErr: false,
@@ -641,7 +640,7 @@ func TestClient_VerifyHook(t *testing.T) {
 			if tt.wantErr {
 				assert.Error(t, err)
 			} else {
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				assert.NotNil(t, body)
 			}
 		})
@@ -650,23 +649,23 @@ func TestClient_VerifyHook(t *testing.T) {
 
 func TestClient_buildRepo(t *testing.T) {
 	sameRepo := &github.Repository{
-		DefaultBranch: github.Ptr("main"),
-		CloneURL:      github.Ptr("https://github.com/owner/repo.git"),
-		FullName:      github.Ptr("owner/repo"),
-		Name:          github.Ptr("repo"),
+		DefaultBranch: new("main"),
+		CloneURL:      new("https://github.com/owner/repo.git"),
+		FullName:      new("owner/repo"),
+		Name:          new("repo"),
 		Owner: &github.User{
-			Login: github.Ptr("owner"),
+			Login: new("owner"),
 		},
 	}
 	pr := &github.PullRequest{
-		Number: github.Ptr(123),
+		Number: new(123),
 		Head: &github.PullRequestBranch{
-			Ref:  github.Ptr("feature-branch"),
-			SHA:  github.Ptr("abc123"),
+			Ref:  new("feature-branch"),
+			SHA:  new("abc123"),
 			Repo: sameRepo,
 		},
 		Base: &github.PullRequestBranch{
-			Ref:  github.Ptr("main"),
+			Ref:  new("main"),
 			Repo: sameRepo,
 		},
 		Labels: []*github.Label{
@@ -699,28 +698,28 @@ func TestClient_buildRepo(t *testing.T) {
 
 func TestClient_buildRepo_ForkTargetsBaseRepo(t *testing.T) {
 	pr := &github.PullRequest{
-		Number: github.Ptr(77),
+		Number: new(77),
 		Head: &github.PullRequestBranch{
-			Ref: github.Ptr("contributor-change"),
-			SHA: github.Ptr("forksha"),
+			Ref: new("contributor-change"),
+			SHA: new("forksha"),
 			Repo: &github.Repository{
-				DefaultBranch: github.Ptr("trunk"),
-				CloneURL:      github.Ptr("https://github.com/contributor/repo.git"),
-				FullName:      github.Ptr("contributor/repo"),
-				Name:          github.Ptr("repo-fork"),
-				Owner:         &github.User{Login: github.Ptr("contributor")},
-				Fork:          github.Ptr(true),
+				DefaultBranch: new("trunk"),
+				CloneURL:      new("https://github.com/contributor/repo.git"),
+				FullName:      new("contributor/repo"),
+				Name:          new("repo-fork"),
+				Owner:         &github.User{Login: new("contributor")},
+				Fork:          new(true),
 			},
 		},
 		Base: &github.PullRequestBranch{
-			Ref: github.Ptr("main"),
-			SHA: github.Ptr("basesha"),
+			Ref: new("main"),
+			SHA: new("basesha"),
 			Repo: &github.Repository{
-				DefaultBranch: github.Ptr("main"),
-				CloneURL:      github.Ptr("https://github.com/upstream/repo.git"),
-				FullName:      github.Ptr("upstream/repo"),
-				Name:          github.Ptr("repo"),
-				Owner:         &github.User{Login: github.Ptr("upstream")},
+				DefaultBranch: new("main"),
+				CloneURL:      new("https://github.com/upstream/repo.git"),
+				FullName:      new("upstream/repo"),
+				Name:          new("repo"),
+				Owner:         &github.User{Login: new("upstream")},
 			},
 		},
 	}
@@ -740,16 +739,16 @@ func TestClient_buildRepo_ForkTargetsBaseRepo(t *testing.T) {
 
 func TestClient_buildRepo_ForkBranchNamedLikeBaseBranch(t *testing.T) {
 	upstream := &github.Repository{
-		CloneURL: github.Ptr("https://github.com/upstream/repo.git"),
-		FullName: github.Ptr("upstream/repo"),
-		Name:     github.Ptr("repo"),
-		Owner:    &github.User{Login: github.Ptr("upstream")},
+		CloneURL: new("https://github.com/upstream/repo.git"),
+		FullName: new("upstream/repo"),
+		Name:     new("repo"),
+		Owner:    &github.User{Login: new("upstream")},
 	}
 	fork := &github.Repository{
-		CloneURL: github.Ptr("https://github.com/contributor/repo.git"),
-		FullName: github.Ptr("contributor/repo"),
-		Name:     github.Ptr("repo"),
-		Owner:    &github.User{Login: github.Ptr("contributor")},
+		CloneURL: new("https://github.com/contributor/repo.git"),
+		FullName: new("contributor/repo"),
+		Name:     new("repo"),
+		Owner:    &github.User{Login: new("contributor")},
 	}
 
 	for name, tc := range map[string]struct {
@@ -764,9 +763,9 @@ func TestClient_buildRepo_ForkBranchNamedLikeBaseBranch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr := &github.PullRequest{
-				Number: github.Ptr(5),
-				Head:   &github.PullRequestBranch{Ref: github.Ptr(tc.headRef), SHA: github.Ptr("forksha"), Repo: tc.head},
-				Base:   &github.PullRequestBranch{Ref: github.Ptr("main"), Repo: upstream},
+				Number: new(5),
+				Head:   &github.PullRequestBranch{Ref: new(tc.headRef), SHA: new("forksha"), Repo: tc.head},
+				Base:   &github.PullRequestBranch{Ref: new("main"), Repo: upstream},
 			}
 
 			result := (&Client{}).buildRepo(pr)
@@ -778,7 +777,7 @@ func TestClient_buildRepo_ForkBranchNamedLikeBaseBranch(t *testing.T) {
 }
 
 func TestClient_buildRepo_MissingRepos(t *testing.T) {
-	result := (&Client{}).buildRepo(&github.PullRequest{Number: github.Ptr(1)})
+	result := (&Client{}).buildRepo(&github.PullRequest{Number: new(1)})
 
 	assert.Equal(t, 1, result.CheckID)
 	assert.Empty(t, result.Owner)
@@ -791,7 +790,7 @@ func TestParseHook_ForkPullRequestTargetsBaseRepo(t *testing.T) {
 		"base":{"ref":"main","sha":"basesha","repo":{"name":"repo","full_name":"upstream/repo","clone_url":"https://github.com/upstream/repo.git","default_branch":"main","owner":{"login":"upstream"}}}}}`
 
 	_, err := parseHook(t, &Client{}, "pull_request", body)
-	assert.ErrorIs(t, err, vcs.ErrInvalidType, "fork pull requests are ignored unless allowed")
+	require.ErrorIs(t, err, vcs.ErrInvalidType, "fork pull requests are ignored unless allowed")
 
 	pr, err := parseHook(t, &Client{cfg: config.ServerConfig{AllowForkPullRequests: true}}, "pull_request", body)
 	require.NoError(t, err)
@@ -806,21 +805,21 @@ func TestParseHook_ForkPullRequestTargetsBaseRepo(t *testing.T) {
 func TestClient_buildRepoFromEvent(t *testing.T) {
 	event := &github.PullRequestEvent{
 		PullRequest: &github.PullRequest{
-			Number: github.Ptr(456),
+			Number: new(456),
 			Head: &github.PullRequestBranch{
-				Ref:  github.Ptr("fix-bug"),
-				SHA:  github.Ptr("def456"),
-				Repo: &github.Repository{FullName: github.Ptr("org/project")},
+				Ref:  new("fix-bug"),
+				SHA:  new("def456"),
+				Repo: &github.Repository{FullName: new("org/project")},
 			},
 			Base: &github.PullRequestBranch{
-				Ref: github.Ptr("develop"),
+				Ref: new("develop"),
 				Repo: &github.Repository{
-					DefaultBranch: github.Ptr("develop"),
-					CloneURL:      github.Ptr("https://github.com/org/project.git"),
-					FullName:      github.Ptr("org/project"),
-					Name:          github.Ptr("project"),
+					DefaultBranch: new("develop"),
+					CloneURL:      new("https://github.com/org/project.git"),
+					FullName:      new("org/project"),
+					Name:          new("project"),
 					Owner: &github.User{
-						Login: github.Ptr("org"),
+						Login: new("org"),
 					},
 				},
 			},
@@ -942,7 +941,7 @@ func TestUnPtr(t *testing.T) {
 	t.Run("nil string pointer", func(t *testing.T) {
 		var str *string
 		result := unPtr(str)
-		assert.Equal(t, "", result)
+		assert.Empty(t, result)
 	})
 
 	t.Run("int pointer", func(t *testing.T) {
@@ -969,9 +968,9 @@ func TestClient_GetPullRequestFiles(t *testing.T) {
 		mock.MatchedBy(func(opts *github.ListOptions) bool {
 			return opts.PerPage == 100
 		})).Return(seqOf([]*github.CommitFile{
-		{Filename: github.Ptr("file1.go")},
-		{Filename: github.Ptr("file2.go")},
-		{Filename: github.Ptr("file3.go")},
+		{Filename: new("file1.go")},
+		{Filename: new("file2.go")},
+		{Filename: new("file3.go")},
 	}, nil)).Once()
 
 	c := &Client{
@@ -987,7 +986,7 @@ func TestClient_GetPullRequestFiles(t *testing.T) {
 	}
 
 	files, err := c.GetPullRequestFiles(context.Background(), pr)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Len(t, files, 3)
 	assert.Contains(t, files, "file1.go")
 	assert.Contains(t, files, "file2.go")
@@ -1036,7 +1035,7 @@ func TestClient_CommitStatus(t *testing.T) {
 					return status.State != nil && *status.State == tt.expectedState
 				})).Return(
 				&github.RepoStatus{},
-				&github.Response{Response: &http.Response{StatusCode: 200}},
+				&github.Response{Response: &http.Response{StatusCode: http.StatusOK}},
 				nil,
 			)
 
@@ -1054,7 +1053,7 @@ func TestClient_CommitStatus(t *testing.T) {
 			}
 
 			err := c.CommitStatus(context.Background(), pr, tt.state)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			mockRepos.AssertExpectations(t)
 		})
 	}
@@ -1067,7 +1066,7 @@ func TestParseRepo_InvalidURL(t *testing.T) {
 
 func TestParseRepo_InvalidPath(t *testing.T) {
 	_, _, err := parseRepo("https://github.com/invalid")
-	assert.Error(t, err)
+	require.Error(t, err)
 
 	// helm chart repositories referenced by argo have no owner/repo path
 	_, _, err = parseRepo("https://kubechecks@charts.jetstack.io/")
@@ -1081,7 +1080,7 @@ func TestClient_DownloadArchive_HappyPath(t *testing.T) {
 		prResponse{
 			headSHA:        "new-sha",
 			mergeCommitSHA: "merge-abc123",
-			mergeable:      github.Ptr(true),
+			mergeable:      new(true),
 		},
 	)
 
@@ -1119,7 +1118,7 @@ func TestClient_DownloadArchive_StaleMergeCommitThenReady(t *testing.T) {
 		prResponse{
 			headSHA:        "new-sha",
 			mergeCommitSHA: "fresh-new-merge",
-			mergeable:      github.Ptr(true),
+			mergeable:      new(true),
 		},
 	)
 
@@ -1151,7 +1150,7 @@ func TestClient_DownloadArchive_NotMergeable(t *testing.T) {
 		prResponse{
 			headSHA:        "new-sha",
 			mergeCommitSHA: "", // no merge commit when conflicts exist
-			mergeable:      github.Ptr(false),
+			mergeable:      new(false),
 		},
 	)
 
@@ -1180,11 +1179,11 @@ func TestClient_DownloadArchive_ContextCancelled(t *testing.T) {
 	mockPR := new(githubMocks.MockPullRequestsServices)
 	mockPR.On("Get", mock.Anything, "owner", "repo", 42).Return(
 		&github.PullRequest{
-			Head:           &github.PullRequestBranch{SHA: github.Ptr("new-sha")},
-			MergeCommitSHA: github.Ptr("stale"),
+			Head:           &github.PullRequestBranch{SHA: new("new-sha")},
+			MergeCommitSHA: new("stale"),
 			Mergeable:      nil,
 		},
-		&github.Response{Response: &http.Response{StatusCode: 200}},
+		&github.Response{Response: &http.Response{StatusCode: http.StatusOK}},
 		nil,
 	).Once()
 
@@ -1207,7 +1206,7 @@ func TestClient_DownloadArchive_ContextCancelled(t *testing.T) {
 
 	_, err := c.DownloadArchive(ctx, pr)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 	mockPR.AssertExpectations(t)
 }
 
@@ -1217,7 +1216,7 @@ func TestClient_DownloadArchive_GHEnterprise(t *testing.T) {
 		prResponse{
 			headSHA:        "sha1",
 			mergeCommitSHA: "merge-sha",
-			mergeable:      github.Ptr(true),
+			mergeable:      new(true),
 		},
 	)
 
@@ -1250,7 +1249,7 @@ func TestClient_DownloadArchive_DefaultedVcsBaseUrl(t *testing.T) {
 		prResponse{
 			headSHA:        "sha1",
 			mergeCommitSHA: "merge-sha",
-			mergeable:      github.Ptr(true),
+			mergeable:      new(true),
 		},
 	)
 
@@ -1297,15 +1296,15 @@ func NewMockPullRequestsServicesWithGet(t *testing.T, responses ...prResponse) *
 
 	for _, resp := range responses {
 		pr := &github.PullRequest{
-			Head:      &github.PullRequestBranch{SHA: github.Ptr(resp.headSHA)},
+			Head:      &github.PullRequestBranch{SHA: new(resp.headSHA)},
 			Mergeable: resp.mergeable,
 		}
 		if resp.mergeCommitSHA != "" {
-			pr.MergeCommitSHA = github.Ptr(resp.mergeCommitSHA)
+			pr.MergeCommitSHA = new(resp.mergeCommitSHA)
 		}
 		mockPR.On("Get", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
 			pr,
-			&github.Response{Response: &http.Response{StatusCode: 200}},
+			&github.Response{Response: &http.Response{StatusCode: http.StatusOK}},
 			nil,
 		).Once()
 	}
@@ -1316,7 +1315,7 @@ func NewMockPullRequestsServicesWithGet(t *testing.T, responses ...prResponse) *
 func listedFiles(n int) []*github.CommitFile {
 	files := make([]*github.CommitFile, n)
 	for i := range files {
-		files[i] = &github.CommitFile{Filename: github.Ptr(fmt.Sprintf("file%d.yaml", i))}
+		files[i] = &github.CommitFile{Filename: new(fmt.Sprintf("file%d.yaml", i))}
 	}
 	return files
 }
@@ -1337,7 +1336,7 @@ func TestClient_GetPullRequestFiles_Truncated(t *testing.T) {
 			).Return(seqOf(listedFiles(tc.listed), nil)).Once()
 			if tc.changed >= 0 {
 				mockPR.On("Get", mock.Anything, "owner", "repo", 123).
-					Return(&github.PullRequest{ChangedFiles: github.Ptr(tc.changed)}, nil, nil).Once()
+					Return(&github.PullRequest{ChangedFiles: new(tc.changed)}, nil, nil).Once()
 			}
 
 			c := &Client{googleClient: &GClient{PullRequests: mockPR}}
@@ -1357,17 +1356,17 @@ func TestClient_GetPullRequestFiles_Truncated(t *testing.T) {
 func TestClient_LoadHook_ForkUsesHeadSHA(t *testing.T) {
 	mockRepos := githubMocks.NewMockRepositoriesServices(t)
 	mockRepos.On("Get", mock.Anything, "upstream", "repo").Return(&github.Repository{
-		FullName: github.Ptr("upstream/repo"),
-		Name:     github.Ptr("repo"),
-		Owner:    &github.User{Login: github.Ptr("upstream")},
+		FullName: new("upstream/repo"),
+		Name:     new("repo"),
+		Owner:    &github.User{Login: new("upstream")},
 	}, nil, nil).Once()
 	mockPR := githubMocks.NewMockPullRequestsServices(t)
 	mockPR.On("Get", mock.Anything, "upstream", "repo", 5).Return(&github.PullRequest{
-		Number: github.Ptr(5),
-		Head: &github.PullRequestBranch{Ref: github.Ptr("main"), SHA: github.Ptr("forksha"),
-			Repo: &github.Repository{FullName: github.Ptr("contributor/repo")}},
-		Base: &github.PullRequestBranch{Ref: github.Ptr("main"),
-			Repo: &github.Repository{FullName: github.Ptr("upstream/repo")}},
+		Number: new(5),
+		Head: &github.PullRequestBranch{Ref: new("main"), SHA: new("forksha"),
+			Repo: &github.Repository{FullName: new("contributor/repo")}},
+		Base: &github.PullRequestBranch{Ref: new("main"),
+			Repo: &github.Repository{FullName: new("upstream/repo")}},
 	}, nil, nil).Once()
 
 	c := &Client{googleClient: &GClient{Repositories: mockRepos, PullRequests: mockPR}}
@@ -1381,7 +1380,7 @@ func TestClient_LoadHook_ForkUsesHeadSHA(t *testing.T) {
 
 func TestClient_GetHookByUrl_StopsAtMatch(t *testing.T) {
 	hook := func(url string) *github.Hook {
-		return &github.Hook{Config: &github.HookConfig{URL: github.Ptr(url)}, Events: []string{"pull_request"}}
+		return &github.Hook{Config: &github.HookConfig{URL: new(url)}, Events: []string{"pull_request"}}
 	}
 	hooks := []*github.Hook{hook("https://other.local"), hook("https://hooks.local"), hook("https://later.local")}
 
@@ -1409,6 +1408,6 @@ func TestClient_GetHookByUrl_StopsAtMatch(t *testing.T) {
 // The PR page is kept alongside the rest of the PR.
 func TestBuildRepoKeepsThePRPage(t *testing.T) {
 	c := &Client{}
-	pr := &github.PullRequest{HTMLURL: github.Ptr("https://github.com/owner/repo/pull/1")}
+	pr := &github.PullRequest{HTMLURL: new("https://github.com/owner/repo/pull/1")}
 	assert.Equal(t, "https://github.com/owner/repo/pull/1", c.buildRepo(pr).URL)
 }

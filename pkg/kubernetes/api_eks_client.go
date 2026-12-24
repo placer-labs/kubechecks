@@ -106,9 +106,7 @@ func EKSClientOption(ctx context.Context, clusterID string) NewClientOption {
 		k8sConfig := &rest.Config{
 			Host:        *describeClusterOutput.Cluster.Endpoint,
 			BearerToken: *token,
-			TLSClientConfig: rest.TLSClientConfig{
-				CAData: caData,
-			},
+			CAData:      caData,
 		}
 		// Create a token refresher and wrap the config with it
 		tokenRefresher := &TokenRefresher{
@@ -143,7 +141,7 @@ func (t *TokenRefresher) refreshToken(ctx context.Context) error {
 	if time.Now().After(t.tokenExpiration) {
 		token, err := getEKSToken(ctx, t.awsConfig, t.clusterID)
 		if err != nil {
-			return fmt.Errorf("unable to refresh EKS token, %v", err)
+			return fmt.Errorf("unable to refresh EKS token, %w", err)
 		}
 
 		t.token = *token

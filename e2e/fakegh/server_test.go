@@ -60,7 +60,7 @@ func do(t *testing.T, method, url string, body any, out any) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 			t.Fatalf("%s %s: decode: %v", method, url, err)
@@ -101,12 +101,16 @@ func TestPullRequestLifecycle(t *testing.T) {
 		t.Fatalf("files = %+v", files)
 	}
 
-	resp, err := http.Get(repo + "/zipball/" + merge)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, repo+"/zipball/"+merge, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,9 +122,12 @@ func TestPullRequestLifecycle(t *testing.T) {
 	var found bool
 	for _, f := range zr.File {
 		if f.Name == want {
-			rc, _ := f.Open()
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
 			got, _ := io.ReadAll(rc)
-			rc.Close()
+			_ = rc.Close()
 			found = string(got) == "color: green\n"
 		}
 	}

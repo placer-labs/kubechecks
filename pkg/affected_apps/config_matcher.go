@@ -10,7 +10,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg/git"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/zapier/kubechecks/pkg/container"
 	"github.com/zapier/kubechecks/pkg/repo_config"
@@ -45,9 +44,7 @@ func (b *ConfigMatcher) AffectedApps(ctx context.Context, changeList []string, _
 
 	for _, appset := range triggeredAppsets {
 		appSetList = append(appSetList, v1alpha1.ApplicationSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: appset.Name,
-			},
+			Name: appset.Name,
 		})
 	}
 

@@ -84,7 +84,7 @@ func TestCommitStatusDoesNotRetryRejections(t *testing.T) {
 // it lifts.
 func TestCommitStatusGivesUpOnLongRateLimits(t *testing.T) {
 	resp := &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{Method: http.MethodPost, URL: &url.URL{Path: "/statuses"}}}
-	limited := &github.AbuseRateLimitError{Response: resp, RetryAfter: github.Ptr(90 * time.Second)}
+	limited := &github.AbuseRateLimitError{Response: resp, RetryAfter: new(90 * time.Second)}
 	repos := new(githubMocks.MockRepositoriesServices)
 	repos.On("CreateStatus", mock.Anything, "owner", "repo", "abc123", mock.Anything).
 		Return(nil, &github.Response{Response: resp}, limited)

@@ -29,12 +29,10 @@ func TestCacheRefCountWithConcurrentCallers(t *testing.T) {
 	const callers = 5
 	var wg sync.WaitGroup
 	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, err := c.GetOrDownload(context.Background(), srv.URL+"/archive.zip", sha, nil)
 			assert.NoError(t, err)
-		}()
+		})
 	}
 	wg.Wait()
 	require.Equal(t, int32(callers), c.entries[sha].refCount)

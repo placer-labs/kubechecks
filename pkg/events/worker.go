@@ -166,11 +166,9 @@ func (w *worker) processApp(ctx context.Context, app v1alpha1.Application) {
 		} else if !w.claimAIReviewSlot() {
 			rootLogger.Info().Str("app", appName).Msg("AI review cap reached, skipping AI review for this app")
 		} else {
-			aiReviewWg.Add(1)
-			go func() {
-				defer aiReviewWg.Done()
+			aiReviewWg.Go(func() {
 				w.runAIReview(ctx, app, appName, k8sVersion, jsonManifests, yamlManifests, diffText, rootLogger)
-			}()
+			})
 		}
 	}
 

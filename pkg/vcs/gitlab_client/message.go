@@ -7,9 +7,8 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 
-	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 	"github.com/zapier/kubechecks/telemetry"
@@ -31,7 +30,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 	n, _, err := c.c.Notes.CreateMergeRequestNote(
 		pr.FullName, int64(pr.CheckID),
 		&gitlab.CreateMergeRequestNoteOptions{
-			Body: pkg.Pointer(message),
+			Body: new(message),
 		}, gitlab.WithContext(ctx))
 	if err != nil {
 		telemetry.SetError(span, err, "Create Merge Request Note")
@@ -131,7 +130,7 @@ func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID i
 
 func (c *Client) editNote(ctx context.Context, pr vcs.PullRequest, noteID int, body string) error {
 	_, _, err := c.c.Notes.UpdateMergeRequestNote(pr.FullName, int64(pr.CheckID), int64(noteID),
-		&gitlab.UpdateMergeRequestNoteOptions{Body: pkg.Pointer(body)}, gitlab.WithContext(ctx))
+		&gitlab.UpdateMergeRequestNoteOptions{Body: new(body)}, gitlab.WithContext(ctx))
 	return err
 }
 
@@ -140,7 +139,7 @@ func (c *Client) editNote(ctx context.Context, pr vcs.PullRequest, noteID int, b
 // that part on the MR twice. Rare and harmless, nothing guards against it.
 func (c *Client) addNote(ctx context.Context, pr vcs.PullRequest, body string) error {
 	_, _, err := c.c.Notes.CreateMergeRequestNote(pr.FullName, int64(pr.CheckID),
-		&gitlab.CreateMergeRequestNoteOptions{Body: pkg.Pointer(body)}, gitlab.WithContext(ctx))
+		&gitlab.CreateMergeRequestNoteOptions{Body: new(body)}, gitlab.WithContext(ctx))
 	return err
 }
 
@@ -176,11 +175,9 @@ func (c *Client) TidyOutdatedComments(ctx context.Context, pr vcs.PullRequest) e
 	for {
 		// list merge request notes
 		notes, resp, err := c.c.Notes.ListMergeRequestNotes(pr.FullName, int64(pr.CheckID), &gitlab.ListMergeRequestNotesOptions{
-			Sort:    pkg.Pointer("asc"),
-			OrderBy: pkg.Pointer("created_at"),
-			ListOptions: gitlab.ListOptions{
-				Page: int64(nextPage),
-			},
+			Sort:    new("asc"),
+			OrderBy: new("created_at"),
+			Page:    int64(nextPage),
 		}, gitlab.WithContext(ctx))
 
 		if err != nil {
@@ -202,10 +199,10 @@ func (c *Client) TidyOutdatedComments(ctx context.Context, pr vcs.PullRequest) e
 }
 
 type NotesServices interface {
-	CreateMergeRequestNote(pid interface{}, mergeRequest int64, opt *gitlab.CreateMergeRequestNoteOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error)
-	UpdateMergeRequestNote(pid interface{}, mergeRequest, note int64, opt *gitlab.UpdateMergeRequestNoteOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error)
-	DeleteMergeRequestNote(pid interface{}, mergeRequest, note int64, options ...gitlab.RequestOptionFunc) (*gitlab.Response, error)
-	ListMergeRequestNotes(pid interface{}, mergeRequest int64, opt *gitlab.ListMergeRequestNotesOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.Note, *gitlab.Response, error)
+	CreateMergeRequestNote(pid any, mergeRequest int64, opt *gitlab.CreateMergeRequestNoteOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error)
+	UpdateMergeRequestNote(pid any, mergeRequest, note int64, opt *gitlab.UpdateMergeRequestNoteOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error)
+	DeleteMergeRequestNote(pid any, mergeRequest, note int64, options ...gitlab.RequestOptionFunc) (*gitlab.Response, error)
+	ListMergeRequestNotes(pid any, mergeRequest int64, opt *gitlab.ListMergeRequestNotesOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.Note, *gitlab.Response, error)
 }
 
 type NotesService struct {

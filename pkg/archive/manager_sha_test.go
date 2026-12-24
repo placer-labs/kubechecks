@@ -107,7 +107,7 @@ func TestExtractSHAFromArchiveURL(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			sha, err := extractSHAFromArchiveURL(tt.url)
 			if tt.wantErr {
-				assert.Error(t, err)
+				require.Error(t, err)
 				assert.Empty(t, sha)
 			} else {
 				require.NoError(t, err)

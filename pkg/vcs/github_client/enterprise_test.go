@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -54,7 +53,7 @@ func TestEnterpriseURLs(t *testing.T) {
 			assert.Equal(t, []string{"/api/graphql"}, paths)
 
 			c.googleClient.PullRequests = NewMockPullRequestsServicesWithGet(t, prResponse{
-				headSHA: "sha1", mergeCommitSHA: "merge-sha", mergeable: github.Ptr(true),
+				headSHA: "sha1", mergeCommitSHA: "merge-sha", mergeable: new(true),
 			})
 			c.archiveRetry = fastRetry
 			url, err := c.DownloadArchive(context.Background(), vcs.PullRequest{Owner: "org", Name: "repo", SHA: "sha1"})

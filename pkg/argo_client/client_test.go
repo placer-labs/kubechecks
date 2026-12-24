@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/zapier/kubechecks/pkg/config"
@@ -21,11 +20,9 @@ import (
 
 func TestArgoDBIsShared(t *testing.T) {
 	k8s := fake.NewClientset(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "argocd-cm",
-			Namespace: "argocd",
-			Labels:    map[string]string{"app.kubernetes.io/part-of": "argocd"},
-		},
+		Name:      "argocd-cm",
+		Namespace: "argocd",
+		Labels:    map[string]string{"app.kubernetes.io/part-of": "argocd"},
 	})
 	a := &ArgoClient{k8s: k8s, cfg: config.ServerConfig{ArgoCDNamespace: "argocd"}}
 	ctx := context.Background()
@@ -42,7 +39,8 @@ func TestArgoDBIsShared(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	assert.Same(t, a.ArgoDB(), a.ArgoDB())
+	first := a.ArgoDB()
+	assert.Same(t, first, a.ArgoDB(), "the ArgoDB is built once and reused")
 	assert.Less(t, runtime.NumGoroutine(), baseline+50, "a SettingsManager per call leaks ~28 goroutines each")
 }
 

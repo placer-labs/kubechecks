@@ -107,7 +107,7 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 	retryDelay := downloadInitialDelay
 	var lastErr error
 
-	for attempt := 0; attempt < maxDownloadAttempts; attempt++ {
+	for attempt := range maxDownloadAttempts {
 		if attempt > 0 {
 			log.Info().
 				Caller().
@@ -130,7 +130,7 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 		}
 
 		start := time.Now()
-		result, err, shared := c.downloadGroup.Do(mergeCommitSHA, func() (interface{}, error) {
+		result, err, shared := c.downloadGroup.Do(mergeCommitSHA, func() (any, error) {
 			// Re-check cache — another caller may have populated it while we waited.
 			c.lock.RLock()
 			entry, exists := c.entries[mergeCommitSHA]
