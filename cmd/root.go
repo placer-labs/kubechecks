@@ -19,10 +19,12 @@ import (
 
 // RootCmd represents the base command when called without any subcommands
 var RootCmd = &cobra.Command{
-	Use:              "kubechecks",
-	Short:            "Argo Git Hooks",
-	Long:             `A Kubernetes controller and webhook server for integration of ArgoCD applications into CI`,
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {},
+	Use:   "kubechecks",
+	Short: "Argo Git Hooks",
+	Long:  `A Kubernetes controller and webhook server for integration of ArgoCD applications into CI`,
+	// logging is set up once flags are parsed, so --log-level and
+	// --persist-log-level given on the command line take effect
+	PersistentPreRun: func(cmd *cobra.Command, args []string) { setupLogOutput() },
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
@@ -202,7 +204,6 @@ func init() {
 			withDefault("warning"))
 
 	panicIfError(viper.BindPFlags(flags))
-	setupLogOutput()
 }
 
 func setupLogOutput() {
@@ -229,7 +230,7 @@ func setupLogOutput() {
 
 	// set logrus log level to overwrite the logs exporting from argo-cd package
 	logrusLevel := logrus.ErrorLevel
-	if viper.GetBool("persist_log_level") {
+	if viper.GetBool("persist-log-level") {
 		if log.Debug().Enabled() {
 			logrusLevel = logrus.DebugLevel
 		}

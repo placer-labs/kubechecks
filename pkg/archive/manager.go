@@ -49,17 +49,20 @@ func validatedKey(pr vcs.PullRequest) string {
 }
 
 // NewManager creates a new archive manager
-func NewManager(cfg config.ServerConfig, vcsClient vcs.Client) *Manager {
-	cacheConfig := Config{
+func NewManager(cfg config.ServerConfig, vcsClient vcs.Client) (*Manager, error) {
+	cache, err := NewCache(Config{
 		BaseDir: cfg.ArchiveCacheDir,
 		TTL:     cfg.ArchiveCacheTTL,
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return &Manager{
-		cache:     NewCache(cacheConfig),
+		cache:     cache,
 		vcsClient: vcsClient,
 		cfg:       cfg,
-	}
+	}, nil
 }
 
 // Clone retrieves a repository using VCS archive downloads

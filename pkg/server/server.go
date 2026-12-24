@@ -59,6 +59,15 @@ type Server struct {
 // does too, but an empty environment variable counts as unset.
 const AdminAddrOff = "off"
 
+// Limits on webhook connections: headers must arrive within 10s and the whole
+// request within 30s, and idle keep-alive connections close after 2m. Bodies
+// are also capped by size in VerifyHook.
+const (
+	webhookReadHeaderTimeout = 10 * time.Second
+	webhookReadTimeout       = 30 * time.Second
+	webhookIdleTimeout       = 2 * time.Minute
+)
+
 // HTTPShutdownTimeout bounds closing the listener once the queue has drained.
 const HTTPShutdownTimeout = 3 * time.Second
 
@@ -203,6 +212,9 @@ func (s *Server) listenAdmin() (*http.Server, net.Listener, error) {
 func (s *Server) Start(ctx context.Context) error {
 	webhooks := echo.New()
 	webhooks.HideBanner = true
+	webhooks.Server.ReadHeaderTimeout = webhookReadHeaderTimeout
+	webhooks.Server.ReadTimeout = webhookReadTimeout
+	webhooks.Server.IdleTimeout = webhookIdleTimeout
 	webhooks.Logger = lecho.New(log.Logger)
 
 	webhooks.Use(middleware.Recover())

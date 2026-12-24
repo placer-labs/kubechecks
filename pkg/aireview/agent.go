@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -144,7 +145,7 @@ func (a *Agent) Run(ctx context.Context, eventID string, systemPrompt string, us
 			wg.Add(1)
 			go func(idx int, tc aiproviders.ToolCall, callNum int) {
 				defer wg.Done()
-				output, execErr := executor(ctx, tc.Arguments)
+				output, execErr := runTool(ctx, executor, tc.Arguments)
 				if execErr != nil {
 					log.Warn().Caller().Str("event_id", eventID).Int("tool_call", callNum).Err(execErr).Str("tool", tc.Name).Msg("tool execution failed")
 					results[idx] = aiproviders.ToolResult{
@@ -170,4 +171,16 @@ func (a *Agent) Run(ctx context.Context, eventID string, systemPrompt string, us
 	}
 
 	return "", fmt.Errorf("aireview agent exceeded max turns (%d)", a.maxTurns)
+}
+
+// runTool runs one tool call, turning a panic into an error result. Tools run
+// on their own goroutines, where an unrecovered panic would end the process.
+func runTool(ctx context.Context, execute func(context.Context, json.RawMessage) (string, error), args json.RawMessage) (output string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error().Any("panic", r).Str("stack", string(debug.Stack())).Msg("AI review tool panicked")
+			err = fmt.Errorf("tool panicked: %v", r)
+		}
+	}()
+	return execute(ctx, args)
 }

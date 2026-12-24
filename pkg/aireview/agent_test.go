@@ -226,3 +226,32 @@ func TestAgent_Run_MultipleToolCalls(t *testing.T) {
 	assert.Equal(t, "call_1", toolResults[0].ToolCallID)
 	assert.Equal(t, "call_2", toolResults[1].ToolCallID)
 }
+
+// A tool that panics becomes an error result for the model, instead of
+// crashing the process from the tool's goroutine.
+func TestAgent_Run_ToolPanic(t *testing.T) {
+	provider := &mockProvider{
+		responses: []aiproviders.ChatResponse{
+			{
+				StopReason: aiproviders.StopReasonToolUse,
+				ToolCalls:  []aiproviders.ToolCall{{ID: "call_1", Name: "explode", Arguments: json.RawMessage(`{}`)}},
+			},
+			{Text: "done", StopReason: aiproviders.StopReasonEndTurn},
+		},
+	}
+	explode := NewTool("explode", "Panics", json.RawMessage(`{"type":"object","properties":{}}`),
+		func(context.Context, json.RawMessage) (string, error) {
+			var m map[string]int
+			m["boom"]++ // nil map write
+			return "", nil
+		},
+	)
+
+	result, err := NewAgent(provider, WithTimeout(10*time.Second)).Run(context.Background(), "test-1", "Review.", "Check this.", []Tool{explode})
+
+	require.NoError(t, err)
+	assert.Equal(t, "done", result)
+	toolResult := provider.requests[1].Messages[2].ToolResults[0]
+	assert.True(t, toolResult.IsError)
+	assert.Contains(t, toolResult.Content, "tool panicked")
+}

@@ -39,7 +39,7 @@ type Config struct {
 }
 
 // NewCache creates a new archive cache
-func NewCache(cfg Config) *Cache {
+func NewCache(cfg Config) (*Cache, error) {
 	if cfg.TTL == 0 {
 		cfg.TTL = 1 * time.Hour // Default TTL
 	}
@@ -54,7 +54,7 @@ func NewCache(cfg Config) *Cache {
 
 	// Create base directory
 	if err := os.MkdirAll(cfg.BaseDir, 0o700); err != nil {
-		log.Fatal().Err(err).Str("dir", cfg.BaseDir).Msg("failed to create archive cache directory")
+		return nil, errors.Wrapf(err, "failed to create archive cache directory %s", cfg.BaseDir)
 	}
 
 	log.Info().
@@ -68,7 +68,7 @@ func NewCache(cfg Config) *Cache {
 	// Start metrics update routine
 	go cache.startMetricsUpdateRoutine()
 
-	return cache
+	return cache, nil
 }
 
 // GetOrDownload retrieves a cached archive or downloads it if not present.
