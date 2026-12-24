@@ -372,6 +372,15 @@ func (ce *CheckEvent) settle(ctx context.Context, err error) error {
 	return err
 }
 
+// stoppedByQueue reports whether the queue cancelled ctx because the PR has a
+// newer commit or kubechecks is shutting down. A step that then fails did so
+// because of the cancel, and settle reports it; a comment about the failure
+// itself would be wrong.
+func stoppedByQueue(ctx context.Context) bool {
+	cause := context.Cause(ctx)
+	return errors.Is(cause, pkg.ErrCheckSuperseded) || errors.Is(cause, pkg.ErrShuttingDown)
+}
+
 // shutdownReportTimeout bounds reporting a check cancelled by shutdown. It
 // stays well under queue.DefaultCancelGrace, which also covers unwinding.
 const shutdownReportTimeout = 4 * time.Second
@@ -450,6 +459,9 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	// Validate PR can be processed in archive mode (check for conflicts)
 	if err = ce.ctr.ArchiveManager.ValidatePullRequest(ctx, ce.pullRequest); err != nil {
+		if stoppedByQueue(ctx) {
+			return fmt.Errorf("failed to validate pull request for archive processing: %w", err)
+		}
 		ce.logger.Error().Caller().Err(err).Msg("Can not proceed with the download, PR/MR is not ready. (e.g. conflict, draft)")
 		if postErr := ce.ctr.ArchiveManager.PostConflictMessage(ctx, ce.pullRequest); postErr != nil {
 			ce.logger.Error().Caller().Err(postErr).Msg("failed to post conflict message")
@@ -464,8 +476,10 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		// (e.g. DownloadArchive timeout, unrecognized URL format). Those fall through
 		// to the generic "transient error" message, which is acceptable for the timeout
 		// case (user can retry) but misleading for permanent URL parse failures (rare).
-		if postErr := ce.ctr.ArchiveManager.PostArchiveErrorMessage(ctx, ce.pullRequest, err); postErr != nil {
-			ce.logger.Error().Caller().Err(postErr).Msg("failed to post archive error message")
+		if !stoppedByQueue(ctx) {
+			if postErr := ce.ctr.ArchiveManager.PostArchiveErrorMessage(ctx, ce.pullRequest, err); postErr != nil {
+				ce.logger.Error().Caller().Err(postErr).Msg("failed to post archive error message")
+			}
 		}
 		return fmt.Errorf("failed to download archive: %w", err)
 	}
