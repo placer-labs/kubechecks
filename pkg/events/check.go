@@ -541,6 +541,10 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	if len(ce.affectedItems.Applications) <= 0 && len(ce.affectedItems.ApplicationSets) <= 0 {
 		ce.logger.Info().Msg("No affected apps or appsets, skipping")
+		if ce.silentAboutNoChanges() {
+			ce.logger.Info().Msg("announce-no-changes is off, not commenting")
+			return nil
+		}
 		note, err := ce.ctr.VcsClient.PostMessage(ctx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s Report\nNo changes", ce.ctr.Config.Identifier))
 		if err != nil {
 			return fmt.Errorf("failed to post changes: %w", err)
@@ -663,23 +667,21 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 		cancelStatus()
 	}
 
-	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{
-		Start:         start,
-		CommitSHA:     ce.pullRequest.SHA,
-		LabelFilter:   ce.ctr.Config.LabelFilter,
-		ShowDebugInfo: ce.ctr.Config.ShowDebugInfo,
-		Identifier:    ce.ctr.Config.Identifier,
-		AppsChecked:   len(ce.addedAppsSet),
-		TotalChecked:  int(ce.appsSent),
-		MaxLength:     ce.ctr.VcsClient.MaxCommentLength(),
-		MaxComments:   ce.ctr.Config.MaxCommentsPerCheck,
-		Note:          note,
-	})
-
 	// returned once the commit status is set, the checks did run
-	postErr := ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
+	postErr := ce.postReport(ctx, reportCtx, start, note)
 
-	if ce.aiNote != nil {
+	aiNoteDeleted := false
+	if ce.aiNote != nil && !timedOut && ce.silentAboutNoChanges() && !ce.hasAIReviewResults() {
+		// an empty AI review has nothing to say either, its placeholder goes the same way
+		ce.logger.Info().Msg("no AI review results and announce-no-changes is off, deleting the AI review comment")
+		if err := ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.aiNote.NoteID); err != nil {
+			// a placeholder left behind would say the review is still running
+			ce.logger.Warn().Caller().Err(err).Msg("failed to delete AI review comment, updating it instead")
+		} else {
+			aiNoteDeleted = true
+		}
+	}
+	if ce.aiNote != nil && !aiNoteDeleted {
 		if note != "" {
 			aiComment += "\n\n" + note
 		}
@@ -711,6 +713,52 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 		return fmt.Errorf("check timed out: %w", ctx.Err())
 	}
 	return nil
+}
+
+// silentAboutNoChanges reports whether announce-no-changes is off, so a run
+// with nothing to report leaves no comment behind.
+func (ce *CheckEvent) silentAboutNoChanges() bool {
+	return !ce.ctr.Config.AnnounceNoChanges
+}
+
+func (ce *CheckEvent) hasAIReviewResults() bool {
+	ce.aiReviewResultsLock.Lock()
+	defer ce.aiReviewResultsLock.Unlock()
+	return len(ce.aiReviewResults) > 0
+}
+
+// postReport writes the results into the check's comment. With
+// announce-no-changes off and nothing to report it deletes the placeholder
+// instead, unless the check timed out: then the note is the news.
+func (ce *CheckEvent) postReport(ctx, reportCtx context.Context, start time.Time, note string) error {
+	// A failing check keeps the comment even when no app renders a section,
+	// so a failed status always links to something.
+	if note == "" && ce.silentAboutNoChanges() && !ce.vcsNote.HasChanges() && ce.vcsNote.WorstState() <= pkg.StateSuccess {
+		ce.logger.Info().Msg("nothing to report and announce-no-changes is off, deleting the report comment")
+		err := ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID)
+		if err == nil {
+			// the status must not link to a comment that is gone
+			ce.pullRequest.ReportURL = ""
+			return nil
+		}
+		// a placeholder left behind would say the check is still running
+		ce.logger.Warn().Err(err).Msg("could not delete the report comment, posting the report instead")
+	}
+
+	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{
+		Start:         start,
+		CommitSHA:     ce.pullRequest.SHA,
+		LabelFilter:   ce.ctr.Config.LabelFilter,
+		ShowDebugInfo: ce.ctr.Config.ShowDebugInfo,
+		Identifier:    ce.ctr.Config.Identifier,
+		AppsChecked:   len(ce.addedAppsSet),
+		TotalChecked:  int(ce.appsSent),
+		MaxLength:     ce.ctr.VcsClient.MaxCommentLength(),
+		MaxComments:   ce.ctr.Config.MaxCommentsPerCheck,
+		Note:          note,
+	})
+
+	return ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
 }
 
 // reportContext is what publish posts on. It outlives the check's deadline:
