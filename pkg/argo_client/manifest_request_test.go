@@ -88,3 +88,11 @@ func TestRepositoryFor(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, &v1alpha1.Repository{Repo: stored.Repo}, got)
 }
+
+func TestProxyOnly(t *testing.T) {
+	repo := &v1alpha1.Repository{
+		Repo: "https://github.com/org/repo.git", Username: "bot", Password: "secret",
+		SSHPrivateKey: "key", TLSClientCertData: "cert", Proxy: "http://proxy:3128", NoProxy: "internal",
+	}
+	assert.Equal(t, &v1alpha1.Repository{Repo: repo.Repo, Proxy: "http://proxy:3128", NoProxy: "internal"}, proxyOnly(repo))
+}

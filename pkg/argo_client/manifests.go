@@ -212,6 +212,14 @@ func repositoryFor(ctx context.Context, argoDB db.ArgoDB, repoURL, project strin
 	return repo
 }
 
+// proxyOnly keeps only the repository's URL and proxy settings. The streamed
+// files come from an unmerged pull request, and the repo-server hands the
+// request's repository credentials to tools that run on them (kustomize
+// remote bases, config management plugins), so they are not sent with it.
+func proxyOnly(repo *v1alpha1.Repository) *v1alpha1.Repository {
+	return &v1alpha1.Repository{Repo: repo.Repo, Proxy: repo.Proxy, NoProxy: repo.NoProxy}
+}
+
 // generateManifestForExternalChart handles manifest generation for external Helm chart
 // sources (OCI registries and HTTPS Helm repos). Instead of streaming local files via
 // GenerateManifestWithFiles, it calls GenerateManifest directly — the repo-server will
@@ -461,7 +469,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 		return nil, fmt.Errorf("failed to get ref sources: %w", err)
 	}
 
-	q := newManifestRequest(app, source, repositoryFor(ctx, argoDB, source.RepoURL, proj.Name), manifestRequestInputs{
+	q := newManifestRequest(app, source, proxyOnly(repositoryFor(ctx, argoDB, source.RepoURL, proj.Name)), manifestRequestInputs{
 		settings:           argoSettings,
 		cluster:            clusterData,
 		project:            proj,
