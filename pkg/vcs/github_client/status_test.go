@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
@@ -76,4 +78,20 @@ func TestCommitStatusDoesNotRetryRejections(t *testing.T) {
 	pr := vcs.PullRequest{Owner: "owner", Name: "repo", SHA: "abc123"}
 	require.Error(t, c.CommitStatus(context.Background(), pr, pkg.StateSuccess))
 	repos.AssertNumberOfCalls(t, "CreateStatus", 1)
+}
+
+// A long rate limit fails the status call instead of holding the check until
+// it lifts.
+func TestCommitStatusGivesUpOnLongRateLimits(t *testing.T) {
+	resp := &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{Method: http.MethodPost, URL: &url.URL{Path: "/statuses"}}}
+	limited := &github.AbuseRateLimitError{Response: resp, RetryAfter: github.Ptr(90 * time.Second)}
+	repos := new(githubMocks.MockRepositoriesServices)
+	repos.On("CreateStatus", mock.Anything, "owner", "repo", "abc123", mock.Anything).
+		Return(nil, &github.Response{Response: resp}, limited)
+	c := &Client{googleClient: &GClient{Repositories: repos}, statusRetry: fastRetry, statusTimeout: 50 * time.Millisecond}
+
+	start := time.Now()
+	pr := vcs.PullRequest{Owner: "owner", Name: "repo", SHA: "abc123"}
+	require.Error(t, c.CommitStatus(context.Background(), pr, pkg.StateRunning))
+	assert.Less(t, time.Since(start), 5*time.Second)
 }

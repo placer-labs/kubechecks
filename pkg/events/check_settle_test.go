@@ -138,6 +138,24 @@ func TestSettleOnShutdown(t *testing.T) {
 		assert.ErrorIs(t, ce.settle(cancelledBy(pkg.ErrShuttingDown), context.Canceled), context.Canceled)
 	})
 
+	t.Run("a status call that runs out of time leaves time for the comment", func(t *testing.T) {
+		client := vcsmocks.NewMockClient(t)
+		client.On("CommitStatus", mock.Anything, mock.Anything, pkg.StateError).
+			Run(func(args mock.Arguments) { <-args.Get(0).(context.Context).Done() }).
+			Return(context.DeadlineExceeded).Once()
+		client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.MatchedBy(func(chunks []string) bool {
+			return len(chunks) == 1 && isRestartNote(chunks[0])
+		})).Return(nil).Once()
+
+		ce := &CheckEvent{
+			logger:      zerolog.Nop(),
+			pullRequest: vcs.PullRequest{SHA: "abc"},
+			ctr:         container.Container{VcsClient: client, Config: config.ServerConfig{ReplanCommentMessage: replan}},
+			vcsNote:     &msg.Message{NoteID: 42},
+		}
+		assert.ErrorIs(t, ce.settle(cancelledBy(pkg.ErrShuttingDown), context.Canceled), context.Canceled)
+	})
+
 	t.Run("a check that finished before the cancel is left alone", func(t *testing.T) {
 		client := vcsmocks.NewMockClient(t)
 		ce := &CheckEvent{

@@ -384,7 +384,11 @@ func (ce *CheckEvent) reportShutdown(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownReportTimeout)
 	defer cancel()
 
-	ce.CommitStatus(ctx, pkg.StateError)
+	// The status gets at most half the time, so retrying it can't starve the
+	// comment.
+	statusCtx, cancelStatus := context.WithTimeout(ctx, shutdownReportTimeout/2)
+	ce.CommitStatus(statusCtx, pkg.StateError)
+	cancelStatus()
 
 	message := fmt.Sprintf("⚠️ Kubechecks restarted while this check was running, so it did not finish.\n\n"+
 		"Please re-trigger it by commenting `%s`.", ce.ctr.Config.ReplanCommentMessage)

@@ -1,6 +1,7 @@
 package github_client
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -27,6 +28,9 @@ func toGithubCommitStatus(state pkg.CommitState) *string {
 	return pkg.Pointer("failure")
 }
 
+// defaultStatusTimeout bounds setting one commit status, retries included.
+const defaultStatusTimeout = 10 * time.Second
+
 func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, status pkg.CommitState) error {
 	log.Info().Str("repo", pr.Name).Str("sha", pr.SHA).Str("status", status.BareString()).Msg("setting Github commit status")
 	repoStatus := github.RepoStatus{
@@ -38,7 +42,10 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, status pk
 		repoStatus.TargetURL = pkg.Pointer(pr.ReportURL)
 	}
 	// Setting the same status twice is harmless, so any failure worth
-	// retrying is retried.
+	// retrying is retried, but only for so long: a check waits on its status,
+	// and a long rate limit is better reported than waited out.
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(c.statusTimeout, defaultStatusTimeout))
+	defer cancel()
 	rc := c.statusRetry.withDefaults(3, time.Second, 8*time.Second)
 	var created *github.RepoStatus
 	err := rc.do(ctx, "setting the commit status", true, func() (*github.Response, error) {
