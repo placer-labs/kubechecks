@@ -3,6 +3,7 @@ package argo_client
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +20,6 @@ import (
 	"github.com/argoproj/argo-cd/v3/util/argo"
 	"github.com/argoproj/argo-cd/v3/util/db"
 	"github.com/argoproj/argo-cd/v3/util/tgzstream"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/git"
@@ -49,7 +49,7 @@ func (a *ArgoClient) GetManifests(ctx context.Context, name string, app v1alpha1
 	for _, source := range contentRefs {
 		moreManifests, err := a.generateManifests(ctx, app, source, refs, pullRequest, getRepo)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to generate manifests")
+			return nil, fmt.Errorf("failed to generate manifests: %w", err)
 		}
 		manifests = append(manifests, moreManifests...)
 	}
@@ -234,7 +234,7 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 
 	clusterData, err := clusterClient.Get(ctx, &cluster.ClusterQuery{Name: app.Spec.Destination.Name, Server: app.Spec.Destination.Server})
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get cluster")
+		return nil, fmt.Errorf("failed to get cluster: %w", err)
 	}
 
 	settingsCloser, settingsClient, err := a.GetSettingsClient(ctx)
@@ -245,7 +245,7 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 
 	argoSettings, err := settingsClient.Get(ctx, &settings.SettingsQuery{})
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get settings")
+		return nil, fmt.Errorf("failed to get settings: %w", err)
 	}
 
 	settingsMgr, argoDB := a.argoSettings()
@@ -258,7 +258,7 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 	proj, err := func() (*v1alpha1.AppProject, error) {
 		closer, projectClient, err := a.client.NewProjectClient()
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get project client")
+			return nil, fmt.Errorf("failed to get project client: %w", err)
 		}
 		defer pkg.WithErrorLogging(closer.Close, "failed to close connection")
 		return projectClient.Get(ctx, &project.ProjectQuery{Name: app.Spec.Project})
@@ -317,7 +317,7 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 
 	repoClient, conn, err := a.createRepoServerClient()
 	if err != nil {
-		return nil, errors.Wrap(err, "error creating repo client")
+		return nil, fmt.Errorf("error creating repo client: %w", err)
 	}
 	defer pkg.WithErrorLogging(conn.Close, "failed to close connection")
 
@@ -361,7 +361,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	clusterData, err := clusterClient.Get(ctx, &cluster.ClusterQuery{Name: app.Spec.Destination.Name, Server: app.Spec.Destination.Server})
 	if err != nil {
 		getManifestsFailed.WithLabelValues(app.Name).Inc()
-		return nil, errors.Wrap(err, "failed to get cluster")
+		return nil, fmt.Errorf("failed to get cluster: %w", err)
 	}
 
 	settingsCloser, settingsClient, err := a.GetSettingsClient(ctx)
@@ -374,7 +374,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	argoSettings, err := settingsClient.Get(ctx, &settings.SettingsQuery{})
 	if err != nil {
 		getManifestsFailed.WithLabelValues(app.Name).Inc()
-		return nil, errors.Wrap(err, "failed to get settings")
+		return nil, fmt.Errorf("failed to get settings: %w", err)
 	}
 
 	settingsMgr, argoDB := a.argoSettings()
@@ -390,7 +390,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 		log.Debug().Caller().Str("app", app.Name).Msg("get repo")
 		repo, err := getRepo(ctx, source.RepoURL, repoTarget)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get repo")
+			return nil, fmt.Errorf("failed to get repo: %w", err)
 		}
 
 		if a.cfg.ArgoCDSendFullRepository {
@@ -400,7 +400,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 			log.Debug().Caller().Str("app", app.Name).Msg("packaging app")
 			packageDir, err = packageApp(ctx, source, refs, repo, getRepo)
 			if err != nil {
-				return nil, errors.Wrap(err, "failed to package application")
+				return nil, fmt.Errorf("failed to package application: %w", err)
 			}
 			defer pkg.WithErrorLogging(func() error { return os.RemoveAll(packageDir) }, "failed to remove package dir")
 		}
@@ -425,7 +425,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 
 	closer, projectClient, err := a.client.NewProjectClient()
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get project client")
+		return nil, fmt.Errorf("failed to get project client: %w", err)
 	}
 	defer pkg.WithErrorLogging(closer.Close, "failed to close connection")
 
@@ -486,14 +486,14 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	//the k8s load balancer to select a new pod, balancing requests among all repo-server pods.
 	repoClient, conn, err := a.createRepoServerClient()
 	if err != nil {
-		return nil, errors.Wrap(err, "error creating repo client")
+		return nil, fmt.Errorf("error creating repo client: %w", err)
 	}
 	defer pkg.WithErrorLogging(conn.Close, "failed to close connection")
 
 	log.Debug().Caller().Str("app", app.Name).Msg("generating manifest with files")
 	stream, err := repoClient.GenerateManifestWithFiles(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get manifests with files")
+		return nil, fmt.Errorf("failed to get manifests with files: %w", err)
 	}
 	defer pkg.WithErrorLogging(stream.CloseSend, "failed to close stream")
 
@@ -503,7 +503,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 			Request: q,
 		},
 	}); err != nil {
-		return nil, errors.Wrap(err, "failed to send request")
+		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
 
 	log.Debug().Caller().Str("app", app.Name).Msg("sending metadata to repo server")
@@ -514,7 +514,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 			},
 		},
 	}); err != nil {
-		return nil, errors.Wrap(err, "failed to send metadata")
+		return nil, fmt.Errorf("failed to send metadata: %w", err)
 	}
 
 	err = sendFile(ctx, f, func(chunk []byte) error {
@@ -530,7 +530,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 
 	response, err := stream.CloseAndRecv()
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get response")
+		return nil, fmt.Errorf("failed to get response: %w", err)
 	}
 
 	log.Debug().Caller().Str("app", app.Name).Msg("finished generating manifests")
@@ -547,7 +547,7 @@ func copyDir(fs filesys.FileSystem, src, dst string) error {
 	if !fs.Exists(dst) {
 		// First create the destination root directory
 		if err := os.MkdirAll(dst, 0o700); err != nil {
-			return errors.Wrapf(err, "failed to create directory %s", dst)
+			return fmt.Errorf("failed to create directory %s: %w", dst, err)
 		}
 	}
 
@@ -564,7 +564,7 @@ func copyDir(fs filesys.FileSystem, src, dst string) error {
 		// Get relative path from source root
 		relPath, err := filepath.Rel(src, srcPath)
 		if err != nil {
-			return errors.Wrapf(err, "failed to get relative path for %s", srcPath)
+			return fmt.Errorf("failed to get relative path for %s: %w", srcPath, err)
 		}
 
 		dstPath := filepath.Join(dst, relPath)
@@ -572,7 +572,7 @@ func copyDir(fs filesys.FileSystem, src, dst string) error {
 		// Handle directories
 		if info.IsDir() {
 			if err := os.MkdirAll(dstPath, 0o700); err != nil {
-				return errors.Wrapf(err, "failed to create directory %s", dstPath)
+				return fmt.Errorf("failed to create directory %s: %w", dstPath, err)
 			}
 			return nil
 		}
@@ -585,7 +585,7 @@ func copyDir(fs filesys.FileSystem, src, dst string) error {
 func copyFile(srcpath, dstpath string) error {
 	dstdir := filepath.Dir(dstpath)
 	if err := os.MkdirAll(dstdir, 0o700); err != nil {
-		return errors.Wrap(err, "failed to make directories")
+		return fmt.Errorf("failed to make directories: %w", err)
 	}
 
 	r, err := os.Open(srcpath)
@@ -628,13 +628,13 @@ func processLocalHelmDependency(
 
 	// Create the charts directory if it doesn't exist
 	if err := os.MkdirAll(destDepPath, os.ModePerm); err != nil {
-		return errors.Wrapf(err, "failed to create charts directory %s", destDepPath)
+		return fmt.Errorf("failed to create charts directory %s: %w", destDepPath, err)
 	}
 
 	// Copy the entire dependency directory
 	log.Debug().Caller().Msgf("copying helm dependency from %s to %s", absDepPath, destDepPath)
 	if err := copyDir(filesys.MakeFsOnDisk(), absDepPath, destDepPath); err != nil {
-		return errors.Wrapf(err, "failed to copy helm dependency from %s to %s", absDepPath, destDepPath)
+		return fmt.Errorf("failed to copy helm dependency from %s to %s: %w", absDepPath, destDepPath, err)
 	}
 
 	return nil
@@ -651,7 +651,7 @@ func packageApp(
 ) (string, error) {
 	destDir, err := os.MkdirTemp("", "package-*")
 	if err != nil {
-		return "", errors.Wrap(err, "failed to make temp dir")
+		return "", fmt.Errorf("failed to make temp dir: %w", err)
 	}
 	packaged := false
 	defer func() {
@@ -668,7 +668,7 @@ func packageApp(
 
 	// First copy the entire source directory
 	if err := copyDir(fsIface, srcAppPath, destAppDir); err != nil {
-		return "", errors.Wrap(err, "failed to copy base directory")
+		return "", fmt.Errorf("failed to copy base directory: %w", err)
 	}
 
 	// Process kustomization dependencies
@@ -677,12 +677,12 @@ func packageApp(
 	if fsIface.Exists(absKustPath) {
 		files, _, err := kustomize.ProcessKustomizationFile(sourceFS, relKustPath)
 		if err != nil {
-			return "", errors.Wrap(err, "failed to process kustomization dependencies")
+			return "", fmt.Errorf("failed to process kustomization dependencies: %w", err)
 		}
 		for _, file := range files {
 			err := addFile(repo.Directory, destDir, file)
 			if err != nil {
-				return "", errors.Wrap(err, "failed to add file")
+				return "", fmt.Errorf("failed to add file: %w", err)
 			}
 		}
 	}
@@ -695,14 +695,14 @@ func packageApp(
 			log.Debug().Caller().Str("chartPath", chartPath).Msg("processing helm dependencies")
 			deps, err := helmchart.ParseDependencies(chartPath)
 			if err != nil {
-				return "", errors.Wrap(err, "failed to parse Chart.yaml")
+				return "", fmt.Errorf("failed to parse Chart.yaml: %w", err)
 			}
 
 			for _, dep := range deps {
 				if strings.HasPrefix(dep.Repository, "file://") {
 					log.Debug().Caller().Str("chartPath", chartPath).Msgf("processing local helm dependency %s", dep.Repository)
 					if err := processLocalHelmDependency(srcAppPath, destAppDir, dep.Repository); err != nil {
-						return "", errors.Wrapf(err, "failed to process local helm dependency %s", dep.Name)
+						return "", fmt.Errorf("failed to process local helm dependency %s: %w", dep.Name, err)
 					}
 				}
 			}
@@ -737,7 +737,7 @@ func packageApp(
 
 			relPath, err := filepath.Rel(source.Path, valueFile)
 			if err != nil {
-				return "", errors.Wrap(err, "failed to calculate relative path")
+				return "", fmt.Errorf("failed to calculate relative path: %w", err)
 			}
 
 			if !strings.HasPrefix(relPath, "../") {
@@ -748,7 +748,7 @@ func packageApp(
 			dst := filepath.Join(destAppDir, valueFile)
 			if err = copyFile(src, dst); err != nil {
 				if !ignoreValuesFileCopyError(source, valueFile, err) {
-					return "", errors.Wrapf(err, "failed to copy file: %q", valueFile)
+					return "", fmt.Errorf("failed to copy file: %q: %w", valueFile, err)
 				}
 			}
 		}
@@ -771,19 +771,19 @@ func processValueReference(
 ) (string, error) {
 	refName, refPath, err := splitRefFromPath(valueFile)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to parse value file")
+		return "", fmt.Errorf("failed to parse value file: %w", err)
 	}
 
 	ref, ok := refsByName[refName]
 	if !ok {
-		return "", errors.Wrap(err, "value file points at missing ref")
+		return "", fmt.Errorf("value file %q points at missing ref %q", valueFile, refName)
 	}
 
 	refRepo := repo
 	if !pkg.AreSameRepos(ref.RepoURL, repo.CloneURL) {
 		refRepo, err = getRepo(ctx, ref.RepoURL, ref.TargetRevision)
 		if err != nil {
-			return "", errors.Wrapf(err, "failed to clone repo: %q", ref.RepoURL)
+			return "", fmt.Errorf("failed to clone repo: %q: %w", ref.RepoURL, err)
 		}
 	}
 
@@ -791,13 +791,13 @@ func processValueReference(
 	dst := filepath.Join(tempDir, ".refs", refName, refPath)
 	if err = copyFile(src, dst); err != nil {
 		if !ignoreValuesFileCopyError(source, valueFile, err) {
-			return "", errors.Wrapf(err, "failed to copy referenced value file: %q", valueFile)
+			return "", fmt.Errorf("failed to copy referenced value file: %q: %w", valueFile, err)
 		}
 	}
 
 	relPath, err := filepath.Rel(tempAppDir, dst)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to find a relative path")
+		return "", fmt.Errorf("failed to find a relative path: %w", err)
 	}
 	return relPath, nil
 }

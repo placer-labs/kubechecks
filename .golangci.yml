@@ -25,13 +25,9 @@ linters:
     depguard:
       rules:
         # New code uses the standard library's errors and fmt.Errorf("%w").
-        # manifests.go moves off github.com/pkg/errors with the
-        # GetManifestsWithFiles work; then drop the exclusions.
         no-pkg-errors:
           files:
             - $all
-            - "!**/pkg/argo_client/manifests.go"
-            - "!**/pkg/argo_client/manifests_test.go"
           deny:
             - pkg: github.com/pkg/errors
               desc: use the standard library errors package and fmt.Errorf with %w

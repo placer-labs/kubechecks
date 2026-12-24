@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/google/uuid"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1063,4 +1063,13 @@ func TestSourcesToRender_RenderingDoesNotMutateApp(t *testing.T) {
 	}
 
 	assert.Equal(t, valueFiles, app.Spec.Sources[0].Helm.ValueFiles, "the original Application must not change")
+}
+
+// A value file pointing at a ref the app doesn't define is an error, not an
+// empty value file path.
+func TestProcessValueReferenceMissingRef(t *testing.T) {
+	path, err := processValueReference(t.Context(), v1alpha1.ApplicationSource{}, "$values/prod.yaml",
+		map[string]v1alpha1.ApplicationSource{"other": {}}, &git.Repo{}, nil, t.TempDir(), t.TempDir())
+	require.ErrorContains(t, err, `missing ref "values"`)
+	assert.Empty(t, path)
 }
