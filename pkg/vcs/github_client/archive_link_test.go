@@ -196,3 +196,26 @@ func TestArchiveLinkFollowsMovedRepo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://codeload.example.com/zip/merge-sha?token=sig", link.URL)
 }
+
+// When GitHub refuses the App's installation token, the link request fails
+// as a 401, so the PR is told to fix the credentials rather than to retry.
+func TestArchiveLinkRefusedAppToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/app/installations/456/access_tokens" {
+			http.Error(w, `{"message":"A JSON web token could not be decoded"}`, http.StatusUnauthorized)
+			return
+		}
+		t.Errorf("unexpected request %s", r.URL.Path)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := CreateGithubClient(t.Context(), config.ServerConfig{
+		GithubAppID: 123, GithubInstallationID: 456, GithubPrivateKey: testAppKey(t),
+		VcsUsername: "bot", VcsEmail: "bot@example.com", VcsBaseUrl: srv.URL, VcsUploadUrl: srv.URL,
+	})
+	require.NoError(t, err)
+
+	_, err = c.archiveLink(t.Context(), "org", "repo", "merge-sha")
+	statusErr, ok := errors.AsType[*vcs.StatusError](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, http.StatusUnauthorized, statusErr.StatusCode)
+}

@@ -3,8 +3,10 @@ package github_client
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
+	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v93/github"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
@@ -151,6 +153,14 @@ func (c *Client) archiveLink(ctx context.Context, owner, repo, sha string) (vcs.
 		err = fmt.Errorf("failed to get archive link: %w", err)
 		if resp != nil && resp.Response != nil {
 			return vcs.ArchiveLink{}, &vcs.StatusError{StatusCode: resp.StatusCode, Err: err}
+		}
+		// A GitHub App whose installation token GitHub refuses (bad key, app
+		// or installation ID) fails inside the transport, with no response.
+		// That's a configuration problem, so report it as the 401 it is
+		// rather than as a transient error worth retrying.
+		var tokenErr *ghinstallation.HTTPError
+		if errors.As(err, &tokenErr) && tokenErr.Response != nil && tokenErr.Response.StatusCode/100 == 4 {
+			return vcs.ArchiveLink{}, &vcs.StatusError{StatusCode: http.StatusUnauthorized, Err: err}
 		}
 		return vcs.ArchiveLink{}, err
 	}
