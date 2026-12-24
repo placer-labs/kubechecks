@@ -15,7 +15,7 @@ permissions: {}
 
 jobs:
   kind:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Above setup (image build, Argo CD, kubechecks) plus the tests' own 20m.
     timeout-minutes: 40
     permissions:

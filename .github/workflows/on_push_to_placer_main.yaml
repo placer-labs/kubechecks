@@ -14,7 +14,7 @@ permissions: {}
 
 jobs:
   build-image:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     permissions:
       contents: read
@@ -65,7 +65,7 @@ jobs:
   # for a fix. The weekly run in trivy.yaml rescans for newly published CVEs.
   scan-image:
     needs: build-image
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     permissions:
       contents: read
@@ -97,7 +97,7 @@ jobs:
           category: trivy-image
 
   publish-chart:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     permissions:
       contents: read
