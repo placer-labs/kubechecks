@@ -10,7 +10,7 @@
 # Environment:
 #   E2E_CLUSTER       kind cluster name (default kubechecks-e2e)
 #   E2E_SKIP_BUILD    set to 1 to reuse the images already loaded
-#   ARGOCD_VERSION    Argo CD release to install (default v3.6.4)
+#   ARGOCD_VERSION    Argo CD release to install (default v3.6.7)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -18,7 +18,7 @@ E2E=$ROOT/e2e
 STATE=$E2E/.state
 CLUSTER=${E2E_CLUSTER:-kubechecks-e2e}
 CTX=kind-$CLUSTER
-ARGOCD_VERSION=${ARGOCD_VERSION:-v3.6.4}
+ARGOCD_VERSION=${ARGOCD_VERSION:-v3.6.7}
 FAKEGH_IMAGE=kubechecks-e2e/fakegh:dev
 KUBECHECKS_IMAGE=kubechecks-e2e/kubechecks:dev
 
