@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,4 +317,61 @@ func TestDownloadErrorsLeaveOutTheQuery(t *testing.T) {
 
 	assert.Equal(t, "https://codeload.github.com/o/r/zip/sha?REDACTED", redactURL("https://codeload.github.com/o/r/zip/sha?token=abc"))
 	assert.Equal(t, "https://gitlab.example.com/api/v4/projects/x/repository/archive.zip", redactURL("https://gitlab.example.com/api/v4/projects/x/repository/archive.zip"))
+}
+
+// Credentials sent with the archive request are not passed on when a
+// redirect leads to another host, and are kept when it stays on the host.
+func TestDownloader_RedirectDropsCredentialsAcrossHosts(t *testing.T) {
+	zipBytes := buildTestZip(t)
+	headers := map[string]string{"PRIVATE-TOKEN": "secret", "Authorization": "Bearer secret"}
+
+	var leaked []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for key := range headers {
+			if r.Header.Get(key) != "" {
+				leaked = append(leaked, key)
+			}
+		}
+		_, _ = w.Write(zipBytes)
+	}))
+	defer other.Close()
+
+	var sameHostAuth string
+	var origin *httptest.Server
+	origin = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, origin.URL+"/moved", http.StatusFound)
+		case "/moved":
+			sameHostAuth = r.Header.Get("PRIVATE-TOKEN")
+			http.Redirect(w, r, other.URL+"/archive.zip", http.StatusFound)
+		}
+	}))
+	defer origin.Close()
+
+	_, err := NewDownloader().DownloadAndExtract(context.Background(), origin.URL+"/start", filepath.Join(t.TempDir(), "x"), headers)
+	require.NoError(t, err)
+	assert.Equal(t, "secret", sameHostAuth, "credentials dropped on a same-host redirect")
+	assert.Empty(t, leaked, "credentials sent to another host")
+}
+
+func TestSameOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"https://git.example.com/a", "https://git.example.com/b", true},
+		{"https://git.example.com/a", "https://GIT.example.com:443/b", true},
+		{"http://git.example.com/a", "http://git.example.com:80/b", true},
+		{"http://git.example.com/a", "https://git.example.com/b", false},
+		{"https://git.example.com/a", "http://git.example.com/b", false},
+		{"https://git.example.com/a", "https://git.example.com:8443/b", false},
+		{"https://git.example.com/a", "https://storage.example.com/b", false},
+	} {
+		from, err := url.Parse(tc.from)
+		require.NoError(t, err)
+		to, err := url.Parse(tc.to)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, sameOrigin(from, to), "%s -> %s", tc.from, tc.to)
+	}
 }

@@ -133,28 +133,6 @@ func TestApplicationDeleted(t *testing.T) {
 	assert.Equal(t, 0, appDirectory.AppsCount())
 }
 
-// TestIsGitRepo will test various URLs against the isGitRepo function.
-func TestIsGitRepo(t *testing.T) {
-	tests := []struct {
-		url      string
-		expected bool
-	}{
-		{"https://github.com/user/repo.git", true},
-		{"https://gitlab.com/user/repo.git", true},
-		{"ssh://gitlab.com/user/repo.git", true},
-		{"user@github.com:user/repo.git", true},
-		{"https://bitbucket.org/user/repo.git", false},
-		{"user@gitlab.invalid/user/repo.git", false},
-		{"http://myownserver.com/git/repo.git", false},
-	}
-
-	for _, test := range tests {
-		if result := isGitRepo(test.url); result != test.expected {
-			t.Errorf("isGitRepo(%q) = %v; want %v", test.url, result, test.expected)
-		}
-	}
-}
-
 func TestCanProcessApp(t *testing.T) {
 	tests := []struct {
 		name                     string
@@ -184,19 +162,19 @@ func TestCanProcessApp(t *testing.T) {
 			canProcessApp: false,
 		},
 		{
-			name: "single source without git repo",
+			name: "single source",
 			resource: &v1alpha1.Application{
 				Spec: v1alpha1.ApplicationSpec{
 					Source: &v1alpha1.ApplicationSource{
-						RepoURL: "file://../../../",
+						RepoURL: "https://git.example.com/org/repo.git",
 					},
 				},
 			},
 			returnApp:     true,
-			canProcessApp: false,
+			canProcessApp: true, // self-hosted VCS
 		},
 		{
-			name: "single source without git repo",
+			name: "single source",
 			resource: &v1alpha1.Application{
 				Spec: v1alpha1.ApplicationSpec{
 					Source: &v1alpha1.ApplicationSource{
@@ -208,18 +186,18 @@ func TestCanProcessApp(t *testing.T) {
 			canProcessApp: true,
 		},
 		{
-			name: "multi source without git repo",
+			name: "multi source",
 			resource: &v1alpha1.Application{
 				Spec: v1alpha1.ApplicationSpec{
 					Sources: v1alpha1.ApplicationSources{
 						{
-							RepoURL: "file://../../../",
+							RepoURL: "https://git.example.com/org/repo.git",
 						},
 					},
 				},
 			},
 			returnApp:     true,
-			canProcessApp: false,
+			canProcessApp: true, // self-hosted VCS
 		},
 		{
 			name: "multi source with git repo",

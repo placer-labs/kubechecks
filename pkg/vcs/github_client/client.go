@@ -345,6 +345,10 @@ func (c *Client) buildRepoFromComment(context context.Context, comment *github.I
 	if c.rejectFork(pr) {
 		return nilPr, vcs.ErrInvalidType
 	}
+	if pr.GetState() == "closed" {
+		log.Info().Int("number", prNumber).Msg("ignoring replan comment on a closed pull request")
+		return nilPr, vcs.ErrInvalidType
+	}
 
 	return c.buildRepo(pr), nil
 }
@@ -389,25 +393,38 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 		Int("pr_number", pr.CheckID).
 		Msg("fetching PR files from GitHub API")
 
-	// List files changed in the PR
+	// List files changed in the PR. A renamed file is reported under its old
+	// name too, since the app that held it is affected as well.
 	var allFiles []string
+	seen := make(map[string]bool)
+	add := func(path string) {
+		if path != "" && !seen[path] {
+			seen[path] = true
+			allFiles = append(allFiles, path)
+		}
+	}
+	listed := 0
 
 	for file, err := range c.googleClient.PullRequests.ListFilesIter(ctx, pr.Owner, pr.Name, pr.CheckID, &github.ListOptions{PerPage: 100}) {
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to list PR files")
 		}
-		if file.GetFilename() != "" {
-			allFiles = append(allFiles, file.GetFilename())
+		listed++
+		add(file.GetFilename())
+		if file.GetStatus() == "renamed" {
+			add(file.GetPreviousFilename())
 		}
 	}
 
-	if len(allFiles) >= maxListedPullRequestFiles {
+	// GitHub lists at most maxListedPullRequestFiles files, counted as
+	// entries, not paths.
+	if listed >= maxListedPullRequestFiles {
 		ghPR, err := c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to get PR changed file count")
 		}
-		if ghPR.GetChangedFiles() > len(allFiles) {
-			return nil, fmt.Errorf("PR changes %d files but GitHub only lists the first %d", ghPR.GetChangedFiles(), len(allFiles))
+		if ghPR.GetChangedFiles() > listed {
+			return nil, fmt.Errorf("PR changes %d files but GitHub only lists the first %d", ghPR.GetChangedFiles(), listed)
 		}
 	}
 

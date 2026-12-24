@@ -187,23 +187,23 @@ func Test_CanProcessAppSet(t *testing.T) {
 			canProcessApp: false,
 		},
 		{
-			name: "single source without git repo",
+			name: "single source",
 			resource: &v1alpha1.ApplicationSet{
 				Spec: v1alpha1.ApplicationSetSpec{
 					Template: v1alpha1.ApplicationSetTemplate{
 						Spec: v1alpha1.ApplicationSpec{
 							Source: &v1alpha1.ApplicationSource{
-								RepoURL: "file://../../../",
+								RepoURL: "https://git.example.com/org/repo.git",
 							},
 						},
 					},
 				},
 			},
 			returnApp:     true,
-			canProcessApp: false,
+			canProcessApp: true, // self-hosted VCS
 		},
 		{
-			name: "single source without git repo",
+			name: "single source",
 			resource: &v1alpha1.ApplicationSet{
 				Spec: v1alpha1.ApplicationSetSpec{
 					Template: v1alpha1.ApplicationSetTemplate{
@@ -219,14 +219,14 @@ func Test_CanProcessAppSet(t *testing.T) {
 			canProcessApp: true,
 		},
 		{
-			name: "multi source without git repo",
+			name: "multi source",
 			resource: &v1alpha1.ApplicationSet{
 				Spec: v1alpha1.ApplicationSetSpec{
 					Template: v1alpha1.ApplicationSetTemplate{
 						Spec: v1alpha1.ApplicationSpec{
 							Sources: v1alpha1.ApplicationSources{
 								v1alpha1.ApplicationSource{
-									RepoURL: "file://../../../",
+									RepoURL: "https://git.example.com/org/repo.git",
 								},
 							},
 						},
@@ -234,7 +234,7 @@ func Test_CanProcessAppSet(t *testing.T) {
 				},
 			},
 			returnApp:     true,
-			canProcessApp: false,
+			canProcessApp: true, // self-hosted VCS
 		},
 		{
 			name: "multi source with git repo",

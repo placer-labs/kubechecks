@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -35,7 +36,6 @@ type Repo struct {
 	// exposed state
 	Directory string
 
-	TempBranch     string // Temporary branch name for isolated PR checks
 	BaseBranchName string // Original base branch (e.g., main/master)
 	MergeCommitSHA string // Archive cache key; set only for archive-mode repos
 }
@@ -60,6 +60,12 @@ func New(cfg config.ServerConfig, cloneUrl, branchName string) *Repo {
 // the REST API client, so git-over-HTTPS needs credentials resolved here. It falls back
 // to the static VcsToken when no provider is set.
 func (r *Repo) getAuth(ctx context.Context) (*gogithttp.BasicAuth, error) {
+	if !isVcsURL(r.Config, r.CloneURL) {
+		// Repositories can come from Application manifests; the VCS
+		// credentials are only for the VCS itself.
+		return nil, nil
+	}
+
 	if r.Config.GitCreds != nil {
 		username, password, err := r.Config.GitCreds(ctx)
 		if err != nil {
@@ -88,6 +94,64 @@ func (r *Repo) getAuth(ctx context.Context) (*gogithttp.BasicAuth, error) {
 		Username: username,
 		Password: r.Config.VcsToken,
 	}, nil
+}
+
+// isVcsURL reports whether cloneURL is served by the configured VCS: same
+// host and port as its base URL, over https, or over http when the base URL
+// is http. Host names are compared case-insensitively and without a "www."
+// prefix. For GitHub, whose API can live on an "api." host (api.github.com,
+// api.<name>.ghe.com), the host without "api." matches too. Other URLs,
+// including ssh-style ones, which these credentials do not apply to, are not.
+func isVcsURL(cfg config.ServerConfig, cloneURL string) bool {
+	vcsType := cfg.VcsType
+	if vcsType == "" {
+		vcsType = "github"
+	}
+	base := cfg.VcsBaseUrl
+	if base == "" {
+		base = "https://" + vcsType + ".com"
+	}
+	want, err := url.Parse(base)
+	if err != nil || want.Host == "" {
+		return false
+	}
+	got, err := url.Parse(cloneURL)
+	if err != nil || got.Host == "" {
+		return false
+	}
+	switch got.Scheme {
+	case "https":
+	case "http":
+		if want.Scheme != "http" {
+			return false
+		}
+	default:
+		return false
+	}
+	host := hostKey(got)
+	if host == hostKey(want) {
+		return true
+	}
+	if vcsType == "github" {
+		if gitHost, ok := strings.CutPrefix(hostKey(want), "api."); ok {
+			return host == gitHost
+		}
+	}
+	return false
+}
+
+// hostKey is u's host name, lowercased and without "www.", with its port when
+// that is not the scheme's default.
+func hostKey(u *url.URL) string {
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port == "" {
+		return host
+	}
+	return net.JoinHostPort(host, port)
 }
 
 func (r *Repo) Clone(ctx context.Context) error {
@@ -180,6 +244,29 @@ func (r *Repo) Clone(ctx context.Context) error {
 	}
 
 	log.Info().Msg("repo has been cloned with go-git")
+	return nil
+}
+
+// initCache clones the repository's branches into r.Directory without
+// checking out a working copy, for PersistentRepoManager's object cache.
+func (r *Repo) initCache(ctx context.Context) error {
+	auth, err := r.getAuth(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get git credentials: %w", err)
+	}
+	repo, err := gogit.PlainCloneContext(ctx, r.Directory, false, &gogit.CloneOptions{
+		URL:        r.CloneURL,
+		Auth:       auth,
+		NoCheckout: true,
+		Tags:       gogit.NoTags,
+	})
+	if err != nil {
+		return err
+	}
+	// Only clones of HEAD need origin/HEAD, and they set it up again.
+	if err := r.setupRemoteHead(ctx, repo); err != nil {
+		log.Warn().Err(err).Str("url", r.CloneURL).Msg("failed to set up refs/remotes/origin/HEAD, continuing anyway")
+	}
 	return nil
 }
 
@@ -354,64 +441,10 @@ func (r *Repo) Update(ctx context.Context) error {
 	timer := prometheus.NewTimer(repoFetchDuration)
 	defer timer.ObserveDuration()
 
-	// Open the repository
-	repo, err := gogit.PlainOpen(r.Directory)
-	if err != nil {
+	if err := r.update(ctx); err != nil {
 		repoFetchFailed.Inc()
-		return errors.Wrap(err, "failed to open repository")
-	}
-
-	auth, err := r.getAuth(ctx)
-	if err != nil {
-		repoFetchFailed.Inc()
-		return errors.Wrap(err, "failed to get git credentials")
-	}
-
-	// Fetch latest changes from remote
-	fetchOpts := &gogit.FetchOptions{
-		RemoteName: "origin",
-		Auth:       auth,
-	}
-
-	// If branch is specified, fetch only that branch
-	if r.BranchName != "HEAD" && r.BranchName != "" {
-		fetchOpts.RefSpecs = []gogitconfig.RefSpec{
-			gogitconfig.RefSpec(fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", r.BranchName, r.BranchName)),
-		}
-	}
-
-	if err := repo.FetchContext(ctx, fetchOpts); err != nil && !errors.Is(err, gogit.NoErrAlreadyUpToDate) {
-		repoFetchFailed.Inc()
-		log.Error().Err(err).Msgf("failed to fetch branch %s", r.BranchName)
-		return errors.Wrapf(err, "failed to fetch branch %s", r.BranchName)
-	}
-
-	// Get the worktree
-	worktree, err := repo.Worktree()
-	if err != nil {
-		repoFetchFailed.Inc()
-		return errors.Wrap(err, "failed to get worktree")
-	}
-
-	// Get the reference to origin/branch
-	remoteBranch := fmt.Sprintf("refs/remotes/origin/%s", r.BranchName)
-	ref, err := repo.Reference(plumbing.ReferenceName(remoteBranch), true)
-	if err != nil {
-		repoFetchFailed.Inc()
-		log.Error().Err(err).Msgf("failed to get reference to %s", remoteBranch)
-		return errors.Wrapf(err, "failed to get reference to %s", remoteBranch)
-	}
-
-	// Reset to match remote branch (hard reset)
-	resetOpts := &gogit.ResetOptions{
-		Commit: ref.Hash(),
-		Mode:   gogit.HardReset,
-	}
-
-	if err := worktree.Reset(resetOpts); err != nil {
-		repoFetchFailed.Inc()
-		log.Error().Err(err).Msgf("failed to reset to origin/%s", r.BranchName)
-		return errors.Wrapf(err, "failed to reset to origin/%s", r.BranchName)
+		log.Error().Err(err).Str("revision", r.BranchName).Msg("failed to update repository")
+		return err
 	}
 
 	repoFetchSuccess.Inc()
@@ -420,8 +453,116 @@ func (r *Repo) Update(ctx context.Context) error {
 		Str("url", r.CloneURL).
 		Str("branch", r.BranchName).
 		Msg("updated branch to latest")
-
 	return nil
+}
+
+// update fetches the repo's revision (a branch, tag or commit hash) and
+// hard-resets the working copy to it.
+func (r *Repo) update(ctx context.Context) error {
+	repo, err := gogit.PlainOpen(r.Directory)
+	if err != nil {
+		return fmt.Errorf("failed to open repository: %w", err)
+	}
+
+	auth, err := r.getAuth(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get git credentials: %w", err)
+	}
+
+	var commit plumbing.Hash
+	if r.BranchName == "HEAD" || r.BranchName == "" {
+		err := repo.FetchContext(ctx, &gogit.FetchOptions{RemoteName: "origin", Auth: auth})
+		if err != nil && !errors.Is(err, gogit.NoErrAlreadyUpToDate) {
+			return fmt.Errorf("failed to fetch: %w", err)
+		}
+		ref, err := repo.Reference(plumbing.NewRemoteHEADReferenceName("origin"), true)
+		if err != nil {
+			return fmt.Errorf("failed to resolve origin/HEAD: %w", err)
+		}
+		commit = ref.Hash()
+	} else {
+		rev, err := fetchRevision(ctx, repo, auth, r.BranchName)
+		if err != nil {
+			return err
+		}
+		commit = rev.hash
+	}
+
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return fmt.Errorf("failed to get worktree: %w", err)
+	}
+	if err := worktree.Reset(&gogit.ResetOptions{Commit: commit, Mode: gogit.HardReset}); err != nil {
+		return fmt.Errorf("failed to reset to %s: %w", r.BranchName, err)
+	}
+	return nil
+}
+
+// resolvedRevision is a revision fetched from origin and resolved to a commit.
+type resolvedRevision struct {
+	hash plumbing.Hash
+	// branch is set when the revision is a branch: refs/remotes/origin/<branch>
+	// points at hash.
+	branch string
+}
+
+// fetchRevision fetches rev from origin and resolves it to a commit, trying
+// it as a branch, then as a tag, then as a commit hash (full or abbreviated),
+// the order Repo.Clone tries them in.
+func fetchRevision(ctx context.Context, repo *gogit.Repository, auth *gogithttp.BasicAuth, rev string) (resolvedRevision, error) {
+	fetch := func(specs ...gogitconfig.RefSpec) error {
+		opts := &gogit.FetchOptions{RemoteName: "origin", RefSpecs: specs}
+		if auth != nil {
+			opts.Auth = auth
+		}
+		err := repo.FetchContext(ctx, opts)
+		if errors.Is(err, gogit.NoErrAlreadyUpToDate) {
+			return nil
+		}
+		return err
+	}
+	notFound := func(err error) bool {
+		return errors.Is(err, gogit.NoMatchingRefSpecError{}) || isRefNotFound(err)
+	}
+
+	err := fetch(gogitconfig.RefSpec(fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", rev, rev)))
+	if err == nil {
+		ref, err := repo.Reference(plumbing.NewRemoteReferenceName("origin", rev), true)
+		if err != nil {
+			return resolvedRevision{}, fmt.Errorf("failed to resolve branch %s: %w", rev, err)
+		}
+		return resolvedRevision{hash: ref.Hash(), branch: rev}, nil
+	}
+	if !notFound(err) {
+		return resolvedRevision{}, fmt.Errorf("failed to fetch branch %s: %w", rev, err)
+	}
+
+	tagRef := plumbing.NewTagReferenceName(rev)
+	err = fetch(gogitconfig.RefSpec(fmt.Sprintf("+%s:%s", tagRef, tagRef)))
+	if err == nil {
+		hash, err := repo.ResolveRevision(plumbing.Revision(tagRef))
+		if err != nil {
+			return resolvedRevision{}, fmt.Errorf("failed to resolve tag %s: %w", rev, err)
+		}
+		return resolvedRevision{hash: *hash}, nil
+	}
+	if !notFound(err) {
+		return resolvedRevision{}, fmt.Errorf("failed to fetch tag %s: %w", rev, err)
+	}
+
+	if isHexString(rev) {
+		if hash, err := repo.ResolveRevision(plumbing.Revision(rev)); err == nil {
+			return resolvedRevision{hash: *hash}, nil
+		}
+		// The commit may be on a branch not fetched yet.
+		if err := fetch("+refs/heads/*:refs/remotes/origin/*"); err != nil {
+			return resolvedRevision{}, fmt.Errorf("failed to fetch branches: %w", err)
+		}
+		if hash, err := repo.ResolveRevision(plumbing.Revision(rev)); err == nil {
+			return resolvedRevision{hash: *hash}, nil
+		}
+	}
+	return resolvedRevision{}, fmt.Errorf("revision %q is not a branch, tag or commit of the repository: %w", rev, plumbing.ErrReferenceNotFound)
 }
 
 func (r *Repo) Wipe() {
@@ -518,107 +659,6 @@ func (r *Repo) GetCurrentCommitSHA() (string, error) {
 	return sha, nil
 }
 
-// CreateTempBranch creates a temporary branch for isolated PR checks
-// prIdentifier should be unique (e.g., timestamp)
-// commitSHA is used in the branch name for traceability
-func (r *Repo) CreateTempBranch(ctx context.Context, prIdentifier, commitSHA string) (string, error) {
-	_, span := tracer.Start(ctx, "CreateTempBranch")
-	defer span.End()
-
-	// Sanitize inputs
-	safePRID := sanitizeBranchName(prIdentifier)
-	safeSHA := sanitizeBranchName(commitSHA)
-
-	// Create unique temp branch name
-	tempBranch := fmt.Sprintf("temp-pr-%s-%s", safePRID, safeSHA)
-
-	log.Debug().
-		Caller().
-		Str("temp_branch", tempBranch).
-		Str("from_branch", r.BranchName).
-		Msg("creating temporary branch")
-
-	// Open the repository
-	repo, err := gogit.PlainOpen(r.Directory)
-	if err != nil {
-		return "", errors.Wrap(err, "failed to open repository")
-	}
-
-	// Get current HEAD
-	headRef, err := repo.Head()
-	if err != nil {
-		return "", errors.Wrap(err, "failed to get HEAD")
-	}
-
-	// Create new branch reference
-	branchRef := plumbing.NewBranchReferenceName(tempBranch)
-	ref := plumbing.NewHashReference(branchRef, headRef.Hash())
-	if err := repo.Storer.SetReference(ref); err != nil {
-		log.Error().Err(err).Msgf("failed to create temp branch reference")
-		return "", errors.Wrapf(err, "failed to create branch %s", tempBranch)
-	}
-
-	// Checkout the new branch
-	worktree, err := repo.Worktree()
-	if err != nil {
-		return "", errors.Wrap(err, "failed to get worktree")
-	}
-
-	checkoutOpts := &gogit.CheckoutOptions{
-		Branch: branchRef,
-	}
-	if err := worktree.Checkout(checkoutOpts); err != nil {
-		log.Error().Err(err).Msg("failed to checkout temp branch")
-		return "", errors.Wrapf(err, "failed to checkout branch %s", tempBranch)
-	}
-
-	log.Debug().
-		Caller().
-		Str("temp_branch", tempBranch).
-		Msg("temporary branch created successfully")
-
-	return tempBranch, nil
-}
-
-// RemoveTempBranch deletes a check's temp branch. If it is still checked out,
-// HEAD is first detached at the same commit, so the working copy, which other
-// checks may be reading, does not change.
-func (r *Repo) RemoveTempBranch(ctx context.Context, tempBranch string) error {
-	_, span := tracer.Start(ctx, "RemoveTempBranch")
-	defer span.End()
-
-	if tempBranch == "" {
-		return nil
-	}
-
-	repo, err := gogit.PlainOpen(r.Directory)
-	if err != nil {
-		return errors.Wrap(err, "failed to open repository")
-	}
-
-	branchRef := plumbing.NewBranchReferenceName(tempBranch)
-	head, err := repo.Storer.Reference(plumbing.HEAD)
-	if err != nil {
-		return errors.Wrap(err, "failed to read HEAD")
-	}
-	if head.Type() == plumbing.SymbolicReference && head.Target() == branchRef {
-		if err := r.detachHead(); err != nil {
-			return errors.Wrap(err, "failed to detach HEAD")
-		}
-	}
-
-	if err := repo.Storer.RemoveReference(branchRef); err != nil {
-		return errors.Wrapf(err, "failed to delete temp branch %s", tempBranch)
-	}
-
-	log.Debug().
-		Caller().
-		Str("temp_branch", tempBranch).
-		Msg("temporary branch removed")
-
-	return nil
-}
-
 // isRefNotFound returns true when the error indicates a git reference was not
 // found on the remote (either NoMatchingRefSpecError or plumbing.ErrReferenceNotFound).
 func isRefNotFound(err error) bool {
@@ -645,46 +685,4 @@ func isHexString(s string) bool {
 		}
 	}
 	return true
-}
-
-// sanitizeBranchName removes characters that are invalid in git branch names
-func sanitizeBranchName(name string) string {
-	// Replace invalid characters with hyphens
-	replacer := strings.NewReplacer(
-		" ", "-",
-		"/", "-",
-		"\\", "-",
-		":", "-",
-		"~", "-",
-		"^", "-",
-		"?", "-",
-		"*", "-",
-		"[", "-",
-		"]", "-",
-	)
-	sanitized := replacer.Replace(name)
-
-	// Remove any consecutive hyphens
-	for strings.Contains(sanitized, "--") {
-		sanitized = strings.ReplaceAll(sanitized, "--", "-")
-	}
-
-	// Trim hyphens from start and end
-	sanitized = strings.Trim(sanitized, "-")
-
-	return sanitized
-}
-
-// detachHead points HEAD straight at its current commit, leaving the working
-// copy as it is.
-func (r *Repo) detachHead() error {
-	repo, err := gogit.PlainOpen(r.Directory)
-	if err != nil {
-		return errors.Wrap(err, "failed to open repository")
-	}
-	head, err := repo.Head()
-	if err != nil {
-		return errors.Wrap(err, "failed to resolve HEAD")
-	}
-	return repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, head.Hash()))
 }
