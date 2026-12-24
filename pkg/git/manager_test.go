@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	gogit "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,17 +25,9 @@ func newTestPersistentManager(t *testing.T, ttl time.Duration) *PersistentRepoMa
 	}
 }
 
-func branchExists(t *testing.T, dir, branch string) bool {
-	t.Helper()
-	repo, err := gogit.PlainOpen(dir)
-	require.NoError(t, err)
-	_, err = repo.Reference(plumbing.NewBranchReferenceName(branch), false)
-	return err == nil
-}
-
-// Each check gets a temp branch; releasing the repo removes it, and the repo
-// can be checked out again afterwards.
-func TestPersistentReleaseRemovesTempBranch(t *testing.T) {
+// Each Clone gets a working copy of its own; releasing it removes the copy,
+// and the repo can be checked out again afterwards.
+func TestPersistentReleaseRemovesCheckout(t *testing.T) {
 	ctx := context.Background()
 	remote := newLocalRemote(t, "feature")
 	rm := newTestPersistentManager(t, time.Hour)
@@ -45,16 +35,23 @@ func TestPersistentReleaseRemovesTempBranch(t *testing.T) {
 	for _, branch := range []string{"HEAD", "main", "feature", "main", "HEAD"} {
 		repo, err := rm.Clone(ctx, remote, branch)
 		require.NoError(t, err, "clone %s", branch)
-		require.True(t, branchExists(t, repo.Directory, repo.TempBranch))
 		assert.FileExists(t, repo.Directory+"/main.txt")
 		if branch == "feature" {
 			assert.FileExists(t, repo.Directory+"/feature.txt")
 		} else {
 			assert.NoFileExists(t, repo.Directory+"/feature.txt", "switching to %s kept the other branch's files", branch)
 		}
+		current, err := repo.GetCurrentBranch()
+		require.NoError(t, err)
+		if branch != "HEAD" {
+			assert.Equal(t, branch, current)
+		}
+		head, err := repo.GetRemoteHead(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "main", head)
 
 		rm.Release(ctx, repo)
-		assert.False(t, branchExists(t, repo.Directory, repo.TempBranch), "temp branch of %s left behind", branch)
+		assert.NoDirExists(t, repo.Directory, "working copy of %s left behind", branch)
 		assert.Equal(t, int32(0), rm.lookup(repo).refCount.Load())
 	}
 }
@@ -67,14 +64,16 @@ func TestPersistentCleanupSkipsReposInUse(t *testing.T) {
 
 	repo, err := rm.Clone(ctx, newLocalRemote(t), "main")
 	require.NoError(t, err)
+	cacheDir := rm.lookup(repo).Directory
 
 	rm.cleanupStaleRepos()
-	assert.DirExists(t, repo.Directory)
+	assert.DirExists(t, cacheDir)
+	assert.FileExists(t, repo.Directory+"/main.txt")
 	assert.NotNil(t, rm.lookup(repo))
 
 	rm.Release(ctx, repo)
 	rm.cleanupStaleRepos()
-	assert.NoDirExists(t, repo.Directory)
+	assert.NoDirExists(t, cacheDir)
 	assert.Nil(t, rm.lookup(repo))
 }
 
@@ -83,17 +82,18 @@ func TestPersistentUpdateCountsAsUse(t *testing.T) {
 	ctx := context.Background()
 	rm := newTestPersistentManager(t, time.Minute)
 
-	repo, err := rm.Clone(ctx, newLocalRemote(t), "main")
+	remote := newLocalRemote(t)
+	repo, err := rm.Clone(ctx, remote, "main")
 	require.NoError(t, err)
-	rm.Release(ctx, repo)
 	pr := rm.lookup(repo)
 	pr.lastUsed.Store(time.Now().Add(-time.Hour).UnixNano())
+	pushCommit(t, remote, "main", "second.txt")
 
 	require.NoError(t, rm.Update(ctx, repo))
 
 	assert.Less(t, pr.idleFor(time.Now()), time.Minute)
-	rm.cleanupStaleRepos()
-	assert.DirExists(t, repo.Directory)
+	assert.FileExists(t, repo.Directory+"/second.txt", "Update did not refresh the working copy in place")
+	rm.Release(ctx, repo)
 }
 
 // Checks cloning and releasing the same repo while cleanup runs: every repo
