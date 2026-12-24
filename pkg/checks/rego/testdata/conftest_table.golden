@@ -1,0 +1,7 @@
+│                  │     FILE      │            MESSAGE            │
+├──────────────────┼───────────────┼───────────────────────────────┤
+│ [Error]          │ `deploy.yaml` │ exempted                      │
+│ [Warning]        │ `deploy.yaml` │ image tag is latest           │
+│  :arrow_right:   │ `deploy.yaml` │ skipped rule                  │
+│ [Failed]         │ `deploy.yaml` │ runs as root                  │
+│ [Failed]         │ `svc.yaml`    │ a much longer failure message │
