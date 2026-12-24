@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	gitlab "gitlab.com/gitlab-org/api/client-go"
 
@@ -34,7 +33,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 		}, gitlab.WithContext(ctx))
 	if err != nil {
 		telemetry.SetError(span, err, "Create Merge Request Note")
-		return nil, errors.Wrap(err, "could not post message to MR")
+		return nil, fmt.Errorf("could not post message to MR: %w", err)
 	}
 
 	m := msg.NewMessage(pr.FullName, pr.CheckID, int(n.ID), c)

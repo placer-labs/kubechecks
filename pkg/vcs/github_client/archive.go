@@ -2,13 +2,13 @@ package github_client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v93/github"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
 	"github.com/zapier/kubechecks/pkg/vcs"
@@ -33,7 +33,7 @@ func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archiv
 		// Get PR details to find merge_commit_sha
 		ghPR, err = c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 		if err != nil {
-			return vcs.Archive{}, errors.Wrap(err, "failed to get PR details")
+			return vcs.Archive{}, fmt.Errorf("failed to get PR details: %w", err)
 		}
 
 		// CRITICAL: Validate that GitHub has processed the latest commit
@@ -195,7 +195,7 @@ func (c *Client) archiveLink(ctx context.Context, owner, repo, sha string) (vcs.
 func (c *Client) GetPullRequestHeadSHA(ctx context.Context, pr vcs.PullRequest) (string, error) {
 	ghPR, err := c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get PR details")
+		return "", fmt.Errorf("failed to get PR details: %w", err)
 	}
 	return ghPR.GetHead().GetSHA(), nil
 }

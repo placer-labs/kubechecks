@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
@@ -36,7 +35,7 @@ func copyGlobValueFiles(files *repoFiles, destDir, appPath string, source v1alph
 	}
 	matches, err := fs.Glob(files.FS(), filepath.ToSlash(pattern))
 	if err != nil {
-		return errors.Wrapf(err, "failed to expand glob %q", valueFile)
+		return fmt.Errorf("failed to expand glob %q: %w", valueFile, err)
 	}
 
 	if len(matches) == 0 {
@@ -52,7 +51,7 @@ func copyGlobValueFiles(files *repoFiles, destDir, appPath string, source v1alph
 	for _, match := range matches {
 		if err := files.copyFile(match, destDir); err != nil {
 			if !ignoreValuesFileCopyError(source, match, err) {
-				return errors.Wrapf(err, "failed to copy globbed value file %q", match)
+				return fmt.Errorf("failed to copy globbed value file %q: %w", match, err)
 			}
 		}
 	}

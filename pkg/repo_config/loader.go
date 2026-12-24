@@ -1,11 +1,11 @@
 package repo_config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"gopkg.in/dealancer/validate.v2"
 	"gopkg.in/yaml.v3"
@@ -26,12 +26,12 @@ func LoadRepoConfig(repoDir string) (*Config, error) {
 			return nil, nil
 		}
 
-		return nil, errors.Wrap(err, "failed to find config file")
+		return nil, fmt.Errorf("failed to find config file: %w", err)
 	}
 
 	cfg, err := loadRepoConfigFile(file)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to load repo config file")
+		return nil, fmt.Errorf("failed to load repo config file: %w", err)
 	}
 
 	return cfg, nil

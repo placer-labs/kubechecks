@@ -25,46 +25,9 @@ linters:
     depguard:
       rules:
         # New code uses the standard library's errors and fmt.Errorf("%w").
-        # The files below still import github.com/pkg/errors; drop each one
-        # from the list as it moves off it.
         no-pkg-errors:
           files:
             - $all
-            - "!**/cmd/locations_test.go"
-            - "!**/cmd/locations.go"
-            - "!**/cmd/processors.go"
-            - "!**/pkg/affected_apps/config_matcher.go"
-            - "!**/pkg/affected_apps/multi_matcher.go"
-            - "!**/pkg/archive/cache.go"
-            - "!**/pkg/archive/download_test.go"
-            - "!**/pkg/archive/download.go"
-            - "!**/pkg/archive/manager_test.go"
-            - "!**/pkg/archive/manager.go"
-            - "!**/pkg/argo_client/applications.go"
-            - "!**/pkg/argo_client/client.go"
-            - "!**/pkg/argo_client/helm_values.go"
-            - "!**/pkg/argo_client/kustomize.go"
-            - "!**/pkg/argo_client/manifests_test.go"
-            - "!**/pkg/argo_client/manifests.go"
-            - "!**/pkg/checks/hooks/check.go"
-            - "!**/pkg/checks/kubeconform/validate.go"
-            - "!**/pkg/checks/rego/check.go"
-            - "!**/pkg/config/config.go"
-            - "!**/pkg/container/main.go"
-            - "!**/pkg/events/check.go"
-            - "!**/pkg/git/manager.go"
-            - "!**/pkg/git/repo.go"
-            - "!**/pkg/kustomize/process.go"
-            - "!**/pkg/repo_config/loader.go"
-            - "!**/pkg/repoUrl.go"
-            - "!**/pkg/server/hook_handler.go"
-            - "!**/pkg/server/server.go"
-            - "!**/pkg/vcs/github_client/archive.go"
-            - "!**/pkg/vcs/github_client/client.go"
-            - "!**/pkg/vcs/github_client/hooks.go"
-            - "!**/pkg/vcs/github_client/message.go"
-            - "!**/pkg/vcs/gitlab_client/client.go"
-            - "!**/pkg/vcs/gitlab_client/message.go"
           deny:
             - pkg: github.com/pkg/errors
               desc: use the standard library errors package and fmt.Errorf with %w

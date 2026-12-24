@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,7 +18,6 @@ import (
 	"github.com/labstack/echo-contrib/echoprometheus"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
-	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog/log"
 	"github.com/ziflex/lecho/v3"
@@ -299,7 +299,7 @@ func (s *Server) ensureWebhooks(ctx context.Context) error {
 	fullUrl, err := url.JoinPath(urlBase, s.hooksPrefix(), vcsClient.GetName(), "project")
 	if err != nil {
 		log.Warn().Str("urlBase", urlBase).Msg("failed to create a webhook url")
-		return errors.Wrap(err, "failed to create a webhook url")
+		return fmt.Errorf("failed to create a webhook url: %w", err)
 	}
 	log.Info().Str("webhookUrl", fullUrl).Msg("webhook URL for this kubechecks instance")
 

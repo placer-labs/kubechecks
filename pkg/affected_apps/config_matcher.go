@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg/git"
 
@@ -50,7 +49,7 @@ func (b *ConfigMatcher) AffectedApps(ctx context.Context, changeList []string, _
 
 	allArgoApps, err := b.argoClient.GetApplications(ctx)
 	if err != nil {
-		return AffectedItems{}, errors.Wrap(err, "failed to list applications")
+		return AffectedItems{}, fmt.Errorf("failed to list applications: %w", err)
 	}
 
 	var triggeredAppsSlice []v1alpha1.Application

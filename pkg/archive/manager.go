@@ -2,12 +2,12 @@ package archive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
 	"github.com/zapier/kubechecks/pkg/config"
@@ -66,7 +66,7 @@ func (m *Manager) Clone(ctx context.Context, cloneURL, branchName string, pr vcs
 		var err error
 		archive, err = m.vcsClient.GetArchive(ctx, pr)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get archive from VCS")
+			return nil, fmt.Errorf("failed to get archive from VCS: %w", err)
 		}
 	}
 	// The merge commit, not the PR head, keys the cache: the head stays
@@ -76,7 +76,7 @@ func (m *Manager) Clone(ctx context.Context, cloneURL, branchName string, pr vcs
 	// Download and extract archive (or get from cache)
 	extractedPath, err := m.cache.GetOrDownload(ctx, archive)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to download and extract archive")
+		return nil, fmt.Errorf("failed to download and extract archive: %w", err)
 	}
 
 	// Create a git.Repo structure pointing to the extracted archive
@@ -110,7 +110,7 @@ func (m *Manager) GetChangedFiles(ctx context.Context, pr vcs.PullRequest) ([]st
 
 	files, err := m.vcsClient.GetPullRequestFiles(ctx, pr)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get PR files from VCS")
+		return nil, fmt.Errorf("failed to get PR files from VCS: %w", err)
 	}
 
 	log.Info().
@@ -144,7 +144,7 @@ func (m *Manager) ValidatePullRequest(ctx context.Context, pr vcs.PullRequest) e
 	// Getting the archive fails if the PR has conflicts
 	archive, err := m.vcsClient.GetArchive(ctx, pr)
 	if err != nil {
-		return errors.Wrap(err, "PR cannot use archive mode (may have conflicts)")
+		return fmt.Errorf("PR cannot use archive mode (may have conflicts): %w", err)
 	}
 	m.validated.Store(validatedKey(pr), archive)
 	return nil
@@ -161,7 +161,7 @@ func (m *Manager) PostConflictMessage(ctx context.Context, pr vcs.PullRequest) e
 
 	_, err := m.vcsClient.PostMessage(ctx, pr, vcs.WithReportMarker(m.cfg.Identifier, message))
 	if err != nil {
-		return errors.Wrap(err, "failed to post conflict message")
+		return fmt.Errorf("failed to post conflict message: %w", err)
 	}
 
 	log.Info().
@@ -280,7 +280,7 @@ func (m *Manager) PostArchiveErrorMessage(ctx context.Context, pr vcs.PullReques
 
 	_, err := m.vcsClient.PostMessage(postCtx, pr, vcs.WithReportMarker(m.cfg.Identifier, message))
 	if err != nil {
-		return errors.Wrap(err, "failed to post archive error message")
+		return fmt.Errorf("failed to post archive error message: %w", err)
 	}
 
 	log.Info().

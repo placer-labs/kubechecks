@@ -3,6 +3,7 @@ package rego
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"github.com/open-policy-agent/conftest/output"
 	"github.com/open-policy-agent/conftest/parser"
 	"github.com/open-policy-agent/conftest/runner"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 
@@ -55,7 +55,7 @@ var ErrResourceMustHaveName = errors.New("resource does not have name")
 func getFilenameFromRawManifest(manifest string) (string, error) {
 	resource := make(map[string]any)
 	if err := yaml.Unmarshal([]byte(manifest), &resource); err != nil {
-		return "", errors.Wrap(err, "failed to unmarshal resource")
+		return "", fmt.Errorf("failed to unmarshal resource: %w", err)
 	}
 
 	kind, okKind := resource["kind"].(string)
@@ -84,7 +84,7 @@ func getFilenameFromRawManifest(manifest string) (string, error) {
 func dumpFiles(manifests []string) (string, error) {
 	result, err := os.MkdirTemp("", "kubechecks-manifests-")
 	if err != nil {
-		return "", errors.Wrap(err, "failed to create temp dir")
+		return "", fmt.Errorf("failed to create temp dir: %w", err)
 	}
 
 	log.Debug().
@@ -95,7 +95,7 @@ func dumpFiles(manifests []string) (string, error) {
 	for index, manifest := range manifests {
 		filename, err := getFilenameFromRawManifest(manifest)
 		if err != nil {
-			return result, errors.Wrap(err, "failed to get filename from manifest")
+			return result, fmt.Errorf("failed to get filename from manifest: %w", err)
 		}
 
 		fullPath := filepath.Join(result, filename)
@@ -108,7 +108,7 @@ func dumpFiles(manifests []string) (string, error) {
 			Msg("dumping manifest")
 
 		if err = os.WriteFile(fullPath, manifestBytes, 0o600); err != nil {
-			return result, errors.Wrapf(err, "failed to write %s", filename)
+			return result, fmt.Errorf("failed to write %s: %w", filename, err)
 		}
 	}
 
@@ -142,7 +142,7 @@ func (c *Checker) Check(ctx context.Context, request checks.Request) (msg.Result
 		defer pkg.WipeDir(manifestsPath)
 	}
 	if err != nil {
-		return msg.Result{}, errors.Wrap(err, "failed to write manifests to disk")
+		return msg.Result{}, fmt.Errorf("failed to write manifests to disk: %w", err)
 	}
 
 	log.Debug().
@@ -172,7 +172,7 @@ func (c *Checker) Check(ctx context.Context, request checks.Request) (msg.Result
 	var b bytes.Buffer
 	if err := formatConftestResults(&b, results, request.Container.VcsClient); err != nil {
 		telemetry.SetError(span, err, "formatConftestResults")
-		return msg.Result{}, errors.Wrap(err, "failed to format conftest results")
+		return msg.Result{}, fmt.Errorf("failed to format conftest results: %w", err)
 	}
 	resultsMessage := b.String()
 	resultsMessage = strings.ReplaceAll(resultsMessage, fmt.Sprintf("%s/", manifestsPath), "")
@@ -239,7 +239,7 @@ func formatConftestResults(w io.Writer, checkResults []output.CheckResult, vcs e
 		return nil
 	}
 	if err := table.Write(w, []string{" ", "file", "message"}, tableData); err != nil {
-		return errors.Wrap(err, "failed to render table")
+		return fmt.Errorf("failed to render table: %w", err)
 	}
 	return nil
 }

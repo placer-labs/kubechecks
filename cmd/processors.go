@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
 	"github.com/zapier/kubechecks/pkg/aiproviders"
@@ -58,7 +57,7 @@ func getProcessors(ctr container.Container) ([]checks.ProcessorEntry, error) {
 	if ctr.Config.EnableConfTest {
 		checker, err := rego.NewChecker(ctr.Config)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to create rego checker")
+			return nil, fmt.Errorf("failed to create rego checker: %w", err)
 		}
 
 		procs = append(procs, checks.ProcessorEntry{

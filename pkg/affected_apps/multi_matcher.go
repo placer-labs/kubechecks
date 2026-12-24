@@ -2,8 +2,8 @@ package affected_apps
 
 import (
 	"context"
+	"fmt"
 
-	"github.com/pkg/errors"
 	"github.com/zapier/kubechecks/pkg/git"
 )
 
@@ -21,7 +21,7 @@ func (m MultiMatcher) AffectedApps(ctx context.Context, changeList []string, tar
 	for index, matcher := range m.matchers {
 		items, err := matcher.AffectedApps(ctx, changeList, targetBranch, repo)
 		if err != nil {
-			return total, errors.Wrapf(err, "failed to find items in matcher #%d", index)
+			return total, fmt.Errorf("failed to find items in matcher #%d: %w", index, err)
 		}
 		total = total.Union(items)
 	}

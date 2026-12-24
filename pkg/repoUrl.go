@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	giturls "github.com/chainguard-dev/git-urls"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
@@ -47,7 +46,7 @@ func NormalizeRepoUrl(s string) (RepoURL, url.Values, error) {
 func Canonicalize(cloneURL string) (RepoURL, error) {
 	parsed, _, err := NormalizeRepoUrl(cloneURL)
 	if err != nil {
-		return RepoURL{}, errors.Wrap(err, "failed to parse clone url")
+		return RepoURL{}, fmt.Errorf("failed to parse clone url: %w", err)
 	}
 
 	return parsed, nil

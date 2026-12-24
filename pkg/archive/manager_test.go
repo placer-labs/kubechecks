@@ -2,12 +2,12 @@ package archive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -153,7 +153,7 @@ func TestPostArchiveErrorMessage(t *testing.T) {
 		{
 			name:            "wrapped HTTP 502",
 			ctx:             func() context.Context { return context.Background() },
-			cloneErr:        errors.Wrap(&HTTPError{StatusCode: http.StatusBadGateway}, "failed to download"),
+			cloneErr:        fmt.Errorf("failed to download: %w", &HTTPError{StatusCode: http.StatusBadGateway}),
 			wantMsgContains: []string{"502", "kubechecks replan"},
 		},
 		{

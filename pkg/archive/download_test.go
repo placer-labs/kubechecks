@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -100,13 +99,13 @@ func TestIsRetriableDownloadError(t *testing.T) {
 		{
 			name: "wrapped HTTP 503",
 			ctx:  context.Background(),
-			err:  errors.Wrap(&HTTPError{StatusCode: http.StatusServiceUnavailable}, "download failed"),
+			err:  fmt.Errorf("download failed: %w", &HTTPError{StatusCode: http.StatusServiceUnavailable}),
 			want: true,
 		},
 		{
 			name: "wrapped HTTP 403",
 			ctx:  context.Background(),
-			err:  errors.Wrap(&HTTPError{StatusCode: http.StatusForbidden}, "download failed"),
+			err:  fmt.Errorf("download failed: %w", &HTTPError{StatusCode: http.StatusForbidden}),
 			want: false,
 		},
 		// Non-HTTP errors are network-level — retriable
@@ -132,7 +131,7 @@ func TestIsRetriableDownloadError(t *testing.T) {
 		{
 			name: "wrapped extract error",
 			ctx:  context.Background(),
-			err:  errors.Wrap(&extractError{err: fmt.Errorf("no space left on device")}, "failed to extract archive"),
+			err:  fmt.Errorf("failed to extract archive: %w", &extractError{err: fmt.Errorf("no space left on device")}),
 			want: false,
 		},
 	}

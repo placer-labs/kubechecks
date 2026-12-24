@@ -18,7 +18,6 @@ import (
 	gogit "github.com/go-git/go-git/v5"
 	gogitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
@@ -617,7 +616,7 @@ func (rm *EphemeralRepoManager) Clone(ctx context.Context, cloneUrl, branchName 
 	repo := New(rm.cfg, cloneUrl, branchName)
 
 	if err := repo.Clone(ctx); err != nil {
-		return nil, errors.Wrap(err, "failed to clone repository")
+		return nil, fmt.Errorf("failed to clone repository: %w", err)
 	}
 
 	rm.lock.Lock()

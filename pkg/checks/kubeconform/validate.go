@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/yannh/kubeconform/pkg/validator"
 	"go.opentelemetry.io/otel"
@@ -214,7 +213,7 @@ func argoCdAppValidate(ctx context.Context, ctr container.Container, appName, ta
 
 	schemaCachePath, err := os.MkdirTemp("", "kubechecks-schema-cache-")
 	if err != nil {
-		return msg.Result{}, errors.Wrap(err, "failed to create schema cache")
+		return msg.Result{}, fmt.Errorf("failed to create schema cache: %w", err)
 	}
 	defer pkg.WipeDir(schemaCachePath)
 

@@ -3,6 +3,7 @@ package archive
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
 
@@ -45,12 +45,10 @@ func (e *staleLinkError) Unwrap() error { return e.err }
 // itself (HTTPError) or the VCS API call that asked for the link
 // (vcs.StatusError).
 func httpStatus(err error) (int, bool) {
-	var httpErr *HTTPError
-	if errors.As(err, &httpErr) {
+	if httpErr, ok := errors.AsType[*HTTPError](err); ok {
 		return httpErr.StatusCode, true
 	}
-	var statusErr *vcs.StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*vcs.StatusError](err); ok {
 		return statusErr.StatusCode, true
 	}
 	return 0, false
@@ -90,7 +88,7 @@ func (d *Downloader) DownloadAndExtract(ctx context.Context, archiveURL, targetD
 	// Download archive
 	zipData, err := d.download(ctx, archiveURL, authHeaders)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to download archive")
+		return "", fmt.Errorf("failed to download archive: %w", err)
 	}
 
 	// Extract archive.
@@ -100,7 +98,7 @@ func (d *Downloader) DownloadAndExtract(ctx context.Context, archiveURL, targetD
 	// distinguish them from transient download failures and skip retries.
 	extractedPath, err := d.extract(zipData, targetDir)
 	if err != nil {
-		return "", &extractError{err: errors.Wrap(err, "failed to extract archive")}
+		return "", &extractError{err: fmt.Errorf("failed to extract archive: %w", err)}
 	}
 
 	log.Info().
@@ -121,7 +119,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
 	if err != nil {
 		archiveDownloadFailed.Inc()
-		return nil, errors.Errorf("failed to create request for %s", redactURL(archiveURL))
+		return nil, fmt.Errorf("failed to create request for %s", redactURL(archiveURL))
 	}
 
 	// Add authentication headers
@@ -148,11 +146,10 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	if err != nil {
 		archiveDownloadFailed.Inc()
 		// The *url.Error carries the URL; keep a signed link's query out of logs.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			urlErr.URL = redactURL(urlErr.URL)
 		}
-		return nil, errors.Wrap(err, "failed to download archive")
+		return nil, fmt.Errorf("failed to download archive: %w", err)
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
@@ -173,7 +170,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		archiveDownloadFailed.Inc()
-		return nil, errors.Wrap(err, "failed to read response body")
+		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
 
 	// Log actual data received (first 16 bytes as hex for debugging)
@@ -235,7 +232,7 @@ func (d *Downloader) extract(zipData []byte, targetDir string) (string, error) {
 	tmpFile, err := os.CreateTemp("", "kubechecks-archive-*.zip")
 	if err != nil {
 		archiveExtractFailed.Inc()
-		return "", errors.Wrap(err, "failed to create temp file")
+		return "", fmt.Errorf("failed to create temp file: %w", err)
 	}
 	defer func() {
 		if removeErr := os.Remove(tmpFile.Name()); removeErr != nil {
@@ -247,20 +244,20 @@ func (d *Downloader) extract(zipData []byte, targetDir string) (string, error) {
 	// Write zip data to temp file
 	if _, err := tmpFile.Write(zipData); err != nil {
 		archiveExtractFailed.Inc()
-		return "", errors.Wrap(err, "failed to write zip data")
+		return "", fmt.Errorf("failed to write zip data: %w", err)
 	}
 
 	// Close temp file so we can read it
 	if err := tmpFile.Close(); err != nil {
 		archiveExtractFailed.Inc()
-		return "", errors.Wrap(err, "failed to close temp file")
+		return "", fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	// Open zip file for reading
 	zipReader, err := zip.OpenReader(tmpFile.Name())
 	if err != nil {
 		archiveExtractFailed.Inc()
-		return "", errors.Wrap(err, "failed to open zip file")
+		return "", fmt.Errorf("failed to open zip file: %w", err)
 	}
 	defer func() {
 		if closeErr := zipReader.Close(); closeErr != nil {
@@ -271,7 +268,7 @@ func (d *Downloader) extract(zipData []byte, targetDir string) (string, error) {
 	// Create target directory
 	if err := os.MkdirAll(targetDir, 0o700); err != nil {
 		archiveExtractFailed.Inc()
-		return "", errors.Wrap(err, "failed to create target directory")
+		return "", fmt.Errorf("failed to create target directory: %w", err)
 	}
 
 	// All writes go through an os.Root so no entry can escape targetDir,
@@ -279,7 +276,7 @@ func (d *Downloader) extract(zipData []byte, targetDir string) (string, error) {
 	root, err := os.OpenRoot(targetDir)
 	if err != nil {
 		archiveExtractFailed.Inc()
-		return "", errors.Wrap(err, "failed to open target directory")
+		return "", fmt.Errorf("failed to open target directory: %w", err)
 	}
 	defer func() {
 		if closeErr := root.Close(); closeErr != nil {
@@ -306,7 +303,7 @@ func (d *Downloader) extract(zipData []byte, targetDir string) (string, error) {
 		// Extract file
 		if err := d.extractFile(file, root); err != nil {
 			archiveExtractFailed.Inc()
-			return "", errors.Wrapf(err, "failed to extract file: %s", file.Name)
+			return "", fmt.Errorf("failed to extract file: %s: %w", file.Name, err)
 		}
 	}
 
@@ -334,15 +331,13 @@ func isRetriableDownloadError(ctx context.Context, err error) bool {
 	}
 	// Local extraction failures (zip corruption, path traversal, disk full, permissions) are
 	// never transient — the same archive would produce the same failure on retry.
-	var extErr *extractError
-	if errors.As(err, &extErr) {
+	if _, ok := errors.AsType[*extractError](err); ok {
 		return false
 	}
 	if errors.Is(err, vcs.ErrNoArchiveLink) {
 		return false
 	}
-	var stale *staleLinkError
-	if errors.As(err, &stale) {
+	if _, ok := errors.AsType[*staleLinkError](err); ok {
 		return true
 	}
 	if sc, ok := httpStatus(err); ok {

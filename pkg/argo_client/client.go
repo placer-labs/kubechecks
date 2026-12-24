@@ -3,6 +3,7 @@ package argo_client
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,7 +18,6 @@ import (
 	"github.com/argoproj/argo-cd/v3/util/db"
 	argosettings "github.com/argoproj/argo-cd/v3/util/settings"
 	"github.com/cenkalti/backoff/v4"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	client "github.com/zapier/kubechecks/pkg/kubernetes"
 	"google.golang.org/grpc"
@@ -103,7 +103,7 @@ func (a *ArgoClient) createRepoServerClient() (repoapiclient.RepoServerServiceCl
 		),
 	)
 	if err != nil {
-		return nil, nil, errors.Wrap(err, "failed to create client")
+		return nil, nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
 	return repoapiclient.NewRepoServerServiceClient(conn), conn, nil

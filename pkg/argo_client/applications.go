@@ -2,6 +2,7 @@ package argo_client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/application"
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/cluster"
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"github.com/pkg/errors"
 
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/telemetry"
@@ -131,7 +131,7 @@ func (a *ArgoClient) GetApplications(ctx context.Context) (*v1alpha1.Application
 	resp, err := appClient.List(ctx, new(application.ApplicationQuery))
 	if err != nil {
 		telemetry.SetError(span, err, "Argo List All Applications error")
-		return nil, errors.Wrap(err, "failed to list applications")
+		return nil, fmt.Errorf("failed to list applications: %w", err)
 	}
 	return resp, nil
 }
@@ -149,7 +149,7 @@ func (a *ArgoClient) GetApplicationSets(ctx context.Context) (*v1alpha1.Applicat
 	resp, err := appClient.List(ctx, new(applicationset.ApplicationSetListQuery))
 	if err != nil {
 		telemetry.SetError(span, err, "Argo List All Application Sets error")
-		return nil, errors.Wrap(err, "failed to list application sets")
+		return nil, fmt.Errorf("failed to list application sets: %w", err)
 	}
 	return resp, nil
 }
