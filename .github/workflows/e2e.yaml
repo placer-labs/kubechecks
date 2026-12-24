@@ -3,9 +3,20 @@ on:
   pull_request:
     branches:
       - placer/main
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
+    # What the suite builds and deploys: the Go code (kubechecks and the fake
+    # GitHub), both images, the chart, the e2e scripts, manifests and
+    # fixtures, and the tool versions it installs.
+    paths:
+      - '.github/workflows/e2e.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'Makefile'
+      - '.tool-versions'
+      - 'charts/**'
+      - 'e2e/**'
 
 concurrency:
   group: e2e-${{ github.event.pull_request.number }}

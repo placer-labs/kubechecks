@@ -5,6 +5,12 @@ on:
     branches: [ "main", "placer/main" ]
   pull_request:
     branches: [ "main", "placer/main" ]
+    # Only Go is analysed. Push and schedule runs still cover everything.
+    paths:
+      - '.github/workflows/codeql.yml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
   workflow_dispatch:
   schedule:
     - cron: '39 5 * * 3'
