@@ -23,9 +23,7 @@ type PullRequest struct {
 	Description   string   // MR/PR description — author's stated intent (may be truncated before sending to LLM)
 	URL           string   // web page of the MR/PR
 	ReportURL     string   // web link to the check's report comment, once posted
-	// LabelAdded is set when adding the filter label, not a commit or a
-	// comment, triggered the check.
-	LabelAdded bool
+	Trigger       Trigger  // what made this check run, where the queue needs to know
 
 	Config config.ServerConfig
 }

@@ -146,15 +146,17 @@ func (c *Client) ParseHook(_ context.Context, r *http.Request, request []byte) (
 			}
 			// Adding the filter label opts the MR in, so check it now rather
 			// than at the next push. A label update carries no oldrev.
-			if c.filterLabelAdded(event.Changes.Labels) {
+			if event.ObjectAttributes.State == "opened" && c.filterLabelAdded(event.Changes.Labels) {
 				log.Info().Msg("handling Gitlab label filter added to MR")
 				pr := c.buildRepoFromEvent(event)
-				pr.LabelAdded = true
+				pr.Trigger = vcs.TriggerLabel
 				return pr, nil
 			}
 			log.Trace().Msgf("Skipping update event sha didn't change")
 		case "open", "reopen":
-			return c.buildRepoFromEvent(event), nil
+			pr := c.buildRepoFromEvent(event)
+			pr.Trigger = vcs.TriggerOpened
+			return pr, nil
 		default:
 			log.Trace().Msgf("Unhandled Action %s", event.ObjectAttributes.Action)
 			return nilPr, vcs.ErrInvalidType

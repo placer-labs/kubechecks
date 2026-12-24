@@ -119,19 +119,23 @@ func (zeroReader) Read(p []byte) (int, error) {
 // Adding the filter label checks the PR right away; other labels, and
 // removing the filter label, don't.
 func TestParseHook_FilterLabel(t *testing.T) {
-	labeled := func(action, label string) string {
-		return `{"action":"` + action + `","label":{"name":"` + label + `"},"pull_request":` + hookPullRequest + `}`
+	openPR := strings.Replace(hookPullRequest, `{"number":9,`, `{"number":9,"state":"open",`, 1)
+	closedPR := strings.Replace(hookPullRequest, `{"number":9,`, `{"number":9,"state":"closed",`, 1)
+	labeledPR := func(action, label, pr string) string {
+		return `{"action":"` + action + `","label":{"name":"` + label + `"},"pull_request":` + pr + `}`
 	}
+	labeled := func(action, label string) string { return labeledPR(action, label, openPR) }
 	for name, tc := range map[string]struct {
 		body, filter string
 		handled      bool
 	}{
-		"filter label added":       {labeled("labeled", "kubechecks:prod"), "prod", true},
-		"other filter label added": {labeled("labeled", "kubechecks:staging"), "prod", false},
-		"unrelated label added":    {labeled("labeled", "bug"), "prod", false},
-		"bare filter value added":  {labeled("labeled", "prod"), "prod", false},
-		"label added, no filter":   {labeled("labeled", "kubechecks:"), "", false},
-		"filter label removed":     {labeled("unlabeled", "kubechecks:prod"), "prod", false},
+		"filter label added":        {labeled("labeled", "kubechecks:prod"), "prod", true},
+		"other filter label added":  {labeled("labeled", "kubechecks:staging"), "prod", false},
+		"unrelated label added":     {labeled("labeled", "bug"), "prod", false},
+		"bare filter value added":   {labeled("labeled", "prod"), "prod", false},
+		"label added, no filter":    {labeled("labeled", "kubechecks:"), "", false},
+		"filter label removed":      {labeled("unlabeled", "kubechecks:prod"), "prod", false},
+		"filter label on closed PR": {labeledPR("labeled", "kubechecks:prod", closedPR), "prod", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &Client{cfg: config.ServerConfig{LabelFilter: tc.filter}}
@@ -143,11 +147,13 @@ func TestParseHook_FilterLabel(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 9, pr.CheckID)
 			assert.Equal(t, "abc", pr.SHA)
-			assert.True(t, pr.LabelAdded)
+			assert.Equal(t, vcs.TriggerLabel, pr.Trigger)
 		})
 	}
 
-	pr, err := parseHook(t, &Client{cfg: config.ServerConfig{LabelFilter: "prod"}}, "pull_request", `{"action":"synchronize","pull_request":`+hookPullRequest+`}`)
-	require.NoError(t, err)
-	assert.False(t, pr.LabelAdded, "a push is not a label trigger")
+	for action, want := range map[string]vcs.Trigger{"opened": vcs.TriggerOpened, "reopened": vcs.TriggerOpened, "synchronize": vcs.TriggerOther} {
+		pr, err := parseHook(t, &Client{cfg: config.ServerConfig{LabelFilter: "prod"}}, "pull_request", `{"action":"`+action+`","pull_request":`+openPR+`}`)
+		require.NoError(t, err)
+		assert.Equal(t, want, pr.Trigger, action)
+	}
 }

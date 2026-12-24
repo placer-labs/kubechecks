@@ -41,7 +41,12 @@ func (c *Client) ParseHook(ctx context.Context, r *http.Request, request []byte)
 			return nilPr, vcs.ErrInvalidType
 		}
 		switch p.GetAction() {
-		case "opened", "synchronize", "reopened":
+		case "opened", "reopened":
+			log.Info().Str("action", p.GetAction()).Msg("handling Github event from PR")
+			pr := c.buildRepoFromEvent(p)
+			pr.Trigger = vcs.TriggerOpened
+			return pr, nil
+		case "synchronize":
 			log.Info().Str("action", p.GetAction()).Msg("handling Github event from PR")
 			return c.buildRepoFromEvent(p), nil
 		case "edited":
@@ -59,9 +64,13 @@ func (c *Client) ParseHook(ctx context.Context, r *http.Request, request []byte)
 				log.Info().Str("action", p.GetAction()).Msg("ignoring Github pull request label that is not the label filter")
 				return nilPr, vcs.ErrInvalidType
 			}
+			if p.GetPullRequest().GetState() != "open" {
+				log.Info().Str("action", p.GetAction()).Msg("ignoring Github label filter added to a closed PR")
+				return nilPr, vcs.ErrInvalidType
+			}
 			log.Info().Str("action", p.GetAction()).Str("label", p.GetLabel().GetName()).Msg("handling Github label filter added to PR")
 			pr := c.buildRepoFromEvent(p)
-			pr.LabelAdded = true
+			pr.Trigger = vcs.TriggerLabel
 			return pr, nil
 		default:
 			log.Info().Str("action", p.GetAction()).Msg("ignoring Github pull request event due to non commit based action")

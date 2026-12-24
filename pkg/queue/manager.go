@@ -58,8 +58,14 @@ type RepoQueue struct {
 	processFunc  ProcessFunc
 	rootCtx      context.Context
 
-	latestSHA map[int]string
-	running   map[int]runningCheck
+	latest  map[int]latestCommit
+	running map[int]runningCheck
+}
+
+// latestCommit is the commit to check for a PR, and what asked for it.
+type latestCommit struct {
+	sha     string
+	trigger vcs.Trigger
 }
 
 type runningCheck struct {
@@ -153,7 +159,7 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 				checkTimeout: qm.checkTimeout,
 				processFunc:  qm.processFunc,
 				rootCtx:      qm.rootCtx,
-				latestSHA:    make(map[int]string),
+				latest:       make(map[int]latestCommit),
 				running:      make(map[int]runningCheck),
 			}
 			qm.queues[repoKey] = queue
@@ -187,11 +193,14 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 	qm.mu.RLock()
 	sent, duplicate, closing := false, false, qm.closing
 	if !closing {
-		if duplicate = !queue.supersede(params.PullRequest); !duplicate {
+		var undo func()
+		if undo, duplicate = queue.supersede(params.PullRequest); !duplicate {
 			select {
 			case queue.queue <- request:
 				sent = true
 			default:
+				// Not queued, so it must not stand in for a later request.
+				undo()
 			}
 		}
 	}
@@ -391,26 +400,50 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 }
 
 // supersede records pr.SHA as the commit to check for this PR and cancels a
-// running check for an older commit. It returns false, changing nothing, when
-// the filter label was added to a commit already queued or running: a PR
-// opened with the label on sends both an opened and a labeled event.
-func (rq *RepoQueue) supersede(pr vcs.PullRequest) bool {
+// running check for an older commit. undo restores the previous record, for a
+// request that could not be queued.
+//
+// It reports a duplicate, changing nothing, when pr is the same commit as a
+// request already queued or running and the two are an opened and a labeled
+// event (or two labeled ones): a PR opened with the filter label on gets both
+// events, in either order.
+func (rq *RepoQueue) supersede(pr vcs.PullRequest) (undo func(), duplicate bool) {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	if latest, ok := rq.latestSHA[pr.CheckID]; ok && pr.LabelAdded && latest == pr.SHA {
-		return false
+	prev, hadPrev := rq.latest[pr.CheckID]
+	if hadPrev && prev.sha == pr.SHA && sameOpening(prev.trigger, pr.Trigger) {
+		return nil, true
 	}
-	rq.latestSHA[pr.CheckID] = pr.SHA
+	next := latestCommit{sha: pr.SHA, trigger: pr.Trigger}
+	rq.latest[pr.CheckID] = next
 	if r, ok := rq.running[pr.CheckID]; ok && r.sha != pr.SHA {
 		r.cancel(pkg.ErrCheckSuperseded)
 	}
-	return true
+	return func() {
+		rq.mu.Lock()
+		defer rq.mu.Unlock()
+		if rq.latest[pr.CheckID] != next {
+			return
+		}
+		if hadPrev {
+			rq.latest[pr.CheckID] = prev
+		} else {
+			delete(rq.latest, pr.CheckID)
+		}
+	}, false
+}
+
+// sameOpening reports whether two triggers for the same commit are the
+// opened and labeled events of one PR being opened with its label.
+func sameOpening(a, b vcs.Trigger) bool {
+	isOpening := func(t vcs.Trigger) bool { return t == vcs.TriggerOpened || t == vcs.TriggerLabel }
+	return (a == vcs.TriggerLabel || b == vcs.TriggerLabel) && isOpening(a) && isOpening(b)
 }
 
 func (rq *RepoQueue) begin(pr vcs.PullRequest) (context.Context, bool) {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	if latest, ok := rq.latestSHA[pr.CheckID]; ok && latest != pr.SHA {
+	if latest, ok := rq.latest[pr.CheckID]; ok && latest.sha != pr.SHA {
 		return nil, false
 	}
 	ctx, cancel := context.WithCancelCause(rq.rootCtx)
@@ -425,8 +458,8 @@ func (rq *RepoQueue) end(pr vcs.PullRequest) {
 		r.cancel(nil)
 		delete(rq.running, pr.CheckID)
 	}
-	if rq.latestSHA[pr.CheckID] == pr.SHA {
-		delete(rq.latestSHA, pr.CheckID)
+	if rq.latest[pr.CheckID].sha == pr.SHA {
+		delete(rq.latest, pr.CheckID)
 	}
 }
 
