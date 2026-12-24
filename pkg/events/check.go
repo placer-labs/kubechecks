@@ -384,7 +384,11 @@ func (ce *CheckEvent) reportShutdown(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownReportTimeout)
 	defer cancel()
 
-	ce.CommitStatus(ctx, pkg.StateError)
+	// The status gets at most half the time, so retrying it can't starve the
+	// comment.
+	statusCtx, cancelStatus := context.WithTimeout(ctx, shutdownReportTimeout/2)
+	ce.CommitStatus(statusCtx, pkg.StateError)
+	cancelStatus()
 
 	message := fmt.Sprintf("⚠️ Kubechecks restarted while this check was running, so it did not finish.\n\n"+
 		"Please re-trigger it by commenting `%s`.", ce.ctr.Config.ReplanCommentMessage)
@@ -440,6 +444,10 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	// Archive mode: Download merge commit archive from VCS
 	ce.logger.Info().Msg("using archive mode for PR processing")
 
+	// Set pending first, so the PR shows the check started even if it stops at
+	// validation (which then sets an error status).
+	ce.CommitStatus(ctx, pkg.StateRunning)
+
 	// Validate PR can be processed in archive mode (check for conflicts)
 	if err = ce.ctr.ArchiveManager.ValidatePullRequest(ctx, ce.pullRequest); err != nil {
 		ce.logger.Error().Caller().Err(err).Msg("Can not proceed with the download, PR/MR is not ready. (e.g. conflict, draft)")
@@ -448,7 +456,6 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		}
 		return errors.Wrap(err, "Failed to validate pull request for archive processing")
 	}
-	ce.CommitStatus(ctx, pkg.StateRunning)
 
 	// Download and extract archive (contains merged state)
 	repo, err = ce.ctr.ArchiveManager.Clone(ctx, ce.pullRequest.CloneURL, ce.pullRequest.BaseRef, ce.pullRequest)
@@ -512,8 +519,12 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	if len(ce.affectedItems.Applications) <= 0 && len(ce.affectedItems.ApplicationSets) <= 0 {
 		ce.logger.Info().Msg("No affected apps or appsets, skipping")
-		if _, err := ce.ctr.VcsClient.PostMessage(ctx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s Report\nNo changes", ce.ctr.Config.Identifier)); err != nil {
+		note, err := ce.ctr.VcsClient.PostMessage(ctx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s Report\nNo changes", ce.ctr.Config.Identifier))
+		if err != nil {
 			return errors.Wrap(err, "failed to post changes")
+		}
+		if note != nil {
+			ce.pullRequest.ReportURL = note.URL
 		}
 		return nil
 	}
@@ -523,6 +534,8 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	if err != nil {
 		return errors.Wrap(err, "failed to create note")
 	}
+	// The final commit status links to this comment.
+	ce.pullRequest.ReportURL = ce.vcsNote.URL
 
 	// Flush any AppSet spec-diff findings collected during
 	// GenerateListOfAffectedApps now that vcsNote exists.

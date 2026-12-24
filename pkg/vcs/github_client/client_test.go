@@ -1405,3 +1405,10 @@ func TestClient_GetHookByUrl_StopsAtMatch(t *testing.T) {
 	assert.Equal(t, "https://hooks.local", got.Url)
 	assert.Equal(t, 2, consumed)
 }
+
+// The PR page is kept alongside the rest of the PR.
+func TestBuildRepoKeepsThePRPage(t *testing.T) {
+	c := &Client{}
+	pr := &github.PullRequest{HTMLURL: github.Ptr("https://github.com/owner/repo/pull/1")}
+	assert.Equal(t, "https://github.com/owner/repo/pull/1", c.buildRepo(pr).URL)
+}

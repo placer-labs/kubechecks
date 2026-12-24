@@ -162,7 +162,7 @@ func init() {
 		newStringOpts().
 			withDefault(":8081"))
 	boolFlag(flags, "enable-pprof", "Serve Go pprof profiles on the admin listener at /debug/pprof/.")
-	stringFlag(flags, "identifier", "Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances.",
+	stringFlag(flags, "identifier", "Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances. When set, the commit status is named `kubechecks (<identifier>)` instead of `kubechecks`, so instances checking the same repository each keep their own status.",
 		newStringOpts().
 			withDefault(""))
 	int64Flag(flags, "max-comments-per-check",

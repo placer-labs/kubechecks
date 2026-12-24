@@ -74,9 +74,11 @@ type (
 		Body   json.RawMessage `json:"body"`
 	}
 	commitStatus struct {
-		Seq   int    `json:"seq"`
-		SHA   string `json:"sha"`
-		State string `json:"state"`
+		Seq       int    `json:"seq"`
+		SHA       string `json:"sha"`
+		State     string `json:"state"`
+		Context   string `json:"context"`
+		TargetURL string `json:"target_url"`
 	}
 	comment struct {
 		ID        int64    `json:"id"`
@@ -255,9 +257,12 @@ func (e env) trigger(t *testing.T, event string, payload any) {
 
 // result is how a kubechecks run on a commit ended.
 type result struct {
-	State   string // the final commit status
-	Comment string // the report, as last edited
-	Pending bool   // a pending status was set first
+	State     string // the final commit status
+	Comment   string // the report, as last edited
+	Pending   bool   // a pending status was set first
+	Context   string // the final status's name
+	TargetURL string // where the final status links to
+	CommentID int64  // the report comment's id
 }
 
 // waitForCheck waits for kubechecks to set a final (non-pending) commit
@@ -279,10 +284,10 @@ func (e env) waitForCheck(t *testing.T, pr pullRequest, since int) result {
 				r.Pending = true
 				continue
 			}
-			r.State, final = st.State, true
+			r.State, r.Context, r.TargetURL, final = st.State, st.Context, st.TargetURL, true
 		}
 		if final {
-			r.Comment = reportSince(s, pr.Number, since)
+			r.Comment, r.CommentID = reportSince(s, pr.Number, since)
 			t.Logf("PR #%d %s: %s", pr.Number, sha[:7], r.State)
 			return r
 		}
@@ -295,14 +300,15 @@ func (e env) waitForCheck(t *testing.T, pr pullRequest, since int) result {
 
 // reportSince returns the body of the newest report comment created on the
 // pull request after since.
-func reportSince(s fakeState, number, since int) string {
+func reportSince(s fakeState, number, since int) (string, int64) {
 	var body string
+	var id int64
 	for _, c := range s.Comments {
 		if c.Issue == number && c.Seq > since && strings.Contains(c.Body, "Kubechecks e2e Report") {
-			body = c.Body
+			body, id = c.Body, c.ID
 		}
 	}
-	return body
+	return body, id
 }
 
 // knownBug skips the rest of a test that fails because of a known bug,

@@ -28,6 +28,17 @@ helm install kubechecks charts/kubechecks -n kubechecks --create-namespace
 
 Refer to [configuration](#configuration) for details about the various options available for customising `kubechecks`. You **must** provide the required secrets in some capacity; refer to the chart for more details
 
+## Commit status
+
+Each check sets a commit status on the pull request: pending as soon as the check starts, then
+its result. Once the check has posted its report comment, the status links to it.
+
+The status is named `kubechecks`. An instance with `KUBECHECKS_IDENTIFIER` set names it
+`kubechecks (<identifier>)` instead, so several instances checking the same repository (one per
+cluster, say) each keep their own status rather than overwriting one another's. If branch
+protection requires the status, require the name your instance uses: after setting or changing
+an identifier, update the required check to match.
+
 ## Schema locations
 
 `kubechecks` validates manifests against the schemas published for your Kubernetes version,
@@ -143,7 +154,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_GITHUB_APP_ID`|Github App ID.|`0`|
 |`KUBECHECKS_GITHUB_INSTALLATION_ID`|Github Installation ID.|`0`|
 |`KUBECHECKS_GITHUB_PRIVATE_KEY`|Github App Private Key.||
-|`KUBECHECKS_IDENTIFIER`|Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances.||
+|`KUBECHECKS_IDENTIFIER`|Identifier for the kubechecks instance. Used to differentiate between multiple kubechecks instances. When set, the commit status is named `kubechecks (<identifier>)` instead of `kubechecks`, so instances checking the same repository each keep their own status.||
 |`KUBECHECKS_KUBEPUG_GENERATED_STORE`|URL for the kubepug generated store.|`https://kubepug.xyz/data/data.json`|
 |`KUBECHECKS_KUBERNETES_CLUSTERID`|Kubernetes Cluster ID, must be specified if kubernetes-type is eks.||
 |`KUBECHECKS_KUBERNETES_CONFIG`|Path to your kubernetes config file, used to monitor applications.||

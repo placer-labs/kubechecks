@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
@@ -43,6 +44,7 @@ func TestProcessReportsPanicsOnThePullRequest(t *testing.T) {
 	vcsClient.EXPECT().PostMessage(mock.Anything, pr, mock.Anything).
 		Run(func(_ context.Context, _ vcs.PullRequest, message string) { posted = message }).
 		Return(&msg.Message{}, nil)
+	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, pkg.StateRunning).Return(nil)
 	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, pkg.StatePanic).Return(nil)
 
 	cfg := config.ServerConfig{Identifier: "test", ArchiveCacheDir: t.TempDir()}
@@ -70,6 +72,7 @@ func TestProcessDoesNotReportPanicsForASupersededCheck(t *testing.T) {
 		cancel(pkg.ErrCheckSuperseded)
 		panic("kaboom")
 	})
+	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, pkg.StateRunning).Return(nil)
 
 	cfg := config.ServerConfig{Identifier: "test", ArchiveCacheDir: t.TempDir()}
 	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: newArchiveManager(t, cfg, vcsClient)}
@@ -79,7 +82,7 @@ func TestProcessDoesNotReportPanicsForASupersededCheck(t *testing.T) {
 		assert.NoError(t, ce.Process(ctx))
 	})
 	vcsClient.AssertNotCalled(t, "PostMessage", mock.Anything, mock.Anything, mock.Anything)
-	vcsClient.AssertNotCalled(t, "CommitStatus", mock.Anything, mock.Anything, mock.Anything)
+	vcsClient.AssertNumberOfCalls(t, "CommitStatus", 1) // only the pending status set before the panic
 }
 
 // Once the placeholder comment exists, the panic replaces it rather than leaving
@@ -124,4 +127,25 @@ func newArchiveManager(t *testing.T, cfg config.ServerConfig, vcsClient vcs.Clie
 	m, err := archive.NewManager(cfg, vcsClient)
 	require.NoError(t, err)
 	return m
+}
+
+// The pending status goes up before the PR is validated, so a PR that can't be
+// checked (a conflict, say) still shows the check ran, ending in an error.
+func TestProcessSetsPendingBeforeValidation(t *testing.T) {
+	pr := vcs.PullRequest{Name: "repo", CheckID: 1}
+
+	var states []pkg.CommitState
+	vcsClient := new(vcsmocks.MockClient)
+	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, mock.Anything).
+		Run(func(_ context.Context, _ vcs.PullRequest, s pkg.CommitState) { states = append(states, s) }).
+		Return(nil)
+	vcsClient.EXPECT().DownloadArchive(mock.Anything, pr).Return("", errors.New("merge conflict"))
+	vcsClient.EXPECT().PostMessage(mock.Anything, pr, mock.Anything).Return(&msg.Message{}, nil)
+
+	cfg := config.ServerConfig{Identifier: "test", ArchiveCacheDir: t.TempDir()}
+	ctr := container.Container{Config: cfg, VcsClient: vcsClient, ArchiveManager: newArchiveManager(t, cfg, vcsClient)}
+	ce := NewCheckEvent(pr, ctr, nil, nil, nil)
+
+	require.Error(t, ce.Process(context.Background()))
+	assert.Equal(t, []pkg.CommitState{pkg.StateRunning, pkg.StateError}, states)
 }

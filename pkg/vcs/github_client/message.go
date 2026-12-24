@@ -47,7 +47,9 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 		return nil, errors.Wrap(err, "could not post message to PR")
 	}
 
-	return msg.NewMessage(pr.FullName, pr.CheckID, int(comment.GetID()), c), nil
+	m := msg.NewMessage(pr.FullName, pr.CheckID, int(comment.GetID()), c)
+	m.URL = comment.GetHTMLURL()
+	return m, nil
 }
 
 func (c *Client) UpdateMessage(ctx context.Context, pr vcs.PullRequest, noteID int, chunks []string) error {

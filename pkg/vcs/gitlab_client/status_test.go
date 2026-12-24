@@ -2,6 +2,7 @@ package gitlab_client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"gitlab.com/gitlab-org/api/client-go"
 
 	"github.com/zapier/kubechecks/pkg"
+	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -134,4 +136,41 @@ func TestCommitStatusIsSetAfterPipelineWaitRunsOut(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, set.Load())
+}
+
+// The status is named after the instance and links to its report.
+func TestCommitStatusNameAndLink(t *testing.T) {
+	tests := []struct {
+		name, identifier, reportURL, wantName string
+	}{
+		{name: "no identifier", wantName: "kubechecks"},
+		{name: "identifier", identifier: "prod", wantName: "kubechecks (prod)"},
+		{name: "report link", identifier: "prod", reportURL: "https://gitlab.com/org/repo/-/merge_requests/1#note_9", wantName: "kubechecks (prod)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent gitlab.SetCommitStatusOptions
+			c := newTestStatusClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "/statuses/") {
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
+					_, _ = w.Write([]byte(`{}`))
+					return
+				}
+				_, _ = w.Write([]byte(`[]`))
+			})
+			pr := vcs.PullRequest{FullName: "org/repo", SHA: "abc", ReportURL: tt.reportURL, Config: config.ServerConfig{Identifier: tt.identifier}}
+			require.NoError(t, c.CommitStatus(context.Background(), pr, pkg.StateSuccess))
+
+			assert.Equal(t, tt.wantName, deref(sent.Name))
+			assert.Equal(t, tt.wantName, deref(sent.Context))
+			assert.Equal(t, tt.reportURL, deref(sent.TargetURL))
+		})
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

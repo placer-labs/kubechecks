@@ -21,6 +21,8 @@ type PullRequest struct {
 	Labels        []string // Labels associated with the MR/PR
 	Title         string   // MR/PR title — author's one-line intent
 	Description   string   // MR/PR description — author's stated intent (may be truncated before sending to LLM)
+	URL           string   // web page of the MR/PR
+	ReportURL     string   // web link to the check's report comment, once posted
 
 	Config config.ServerConfig
 }

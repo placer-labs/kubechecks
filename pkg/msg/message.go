@@ -73,6 +73,8 @@ type Message struct {
 	Owner   string
 	CheckID int
 	NoteID  int
+	// URL is the web link to the comment, when the VCS gives one.
+	URL string
 
 	// Key = Appname, value = Results
 	apps map[string]*AppResults

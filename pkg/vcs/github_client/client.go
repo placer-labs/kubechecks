@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	giturls "github.com/chainguard-dev/git-urls"
@@ -47,6 +48,10 @@ type Client struct {
 	archiveRetry retryConfig
 	// commentRetry does the same for UpdateMessage.
 	commentRetry retryConfig
+	// statusRetry does the same for CommitStatus.
+	statusRetry retryConfig
+	// statusTimeout overrides defaultStatusTimeout.
+	statusTimeout time.Duration
 
 	username, email string
 	// loginUnknown is set when the bot's login could not be looked up, so
@@ -312,6 +317,7 @@ func (c *Client) buildRepo(pullRequest *github.PullRequest) vcs.PullRequest {
 		Labels:        labels,
 		Title:         pullRequest.GetTitle(),
 		Description:   pullRequest.GetBody(),
+		URL:           pullRequest.GetHTMLURL(),
 
 		Config: c.cfg,
 	}

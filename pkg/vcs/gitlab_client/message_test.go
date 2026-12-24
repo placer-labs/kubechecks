@@ -104,3 +104,19 @@ func TestUpdateMessageTrimsOnRuneBoundary(t *testing.T) {
 
 	assert.Equal(t, strings.Repeat("x", MaxCommentLength-1), notes.updated[1])
 }
+
+// The posted note carries a link to it on the MR page, which the commit status
+// points to; without the MR page there is no link.
+func TestPostMessageReturnsTheNoteLink(t *testing.T) {
+	c := &Client{c: &GLClient{Notes: &fakeNotes{}}}
+	pr := vcs.PullRequest{FullName: "zapier/kubechecks", CheckID: 7, URL: "https://gitlab.com/zapier/kubechecks/-/merge_requests/7"}
+
+	m, err := c.PostMessage(context.Background(), pr, "report")
+	require.NoError(t, err)
+	assert.Equal(t, "https://gitlab.com/zapier/kubechecks/-/merge_requests/7#note_101", m.URL)
+
+	pr.URL = ""
+	m, err = c.PostMessage(context.Background(), pr, "report")
+	require.NoError(t, err)
+	assert.Empty(t, m.URL)
+}

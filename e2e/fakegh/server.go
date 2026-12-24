@@ -33,6 +33,7 @@ type Status struct {
 	State       string `json:"state"`
 	Description string `json:"description"`
 	Context     string `json:"context"`
+	TargetURL   string `json:"target_url"`
 }
 
 // Comment is an issue comment, with every body it has had.
@@ -346,6 +347,8 @@ func (s *server) commentJSON(c *Comment) map[string]any {
 		"node_id": c.NodeID,
 		"body":    c.Body,
 		"user":    map[string]any{"login": s.user},
+		// kubechecks links its commit status to this
+		"html_url": fmt.Sprintf("https://github.example/%s/%s/pull/%d#issuecomment-%d", s.owner, s.repo, c.Issue, c.ID),
 	}
 }
 
@@ -446,6 +449,7 @@ func (s *server) createStatus(w http.ResponseWriter, r *http.Request) {
 		State       string `json:"state"`
 		Description string `json:"description"`
 		Context     string `json:"context"`
+		TargetURL   string `json:"target_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -458,7 +462,7 @@ func (s *server) createStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	st := Status{Seq: s.next(), SHA: r.PathValue("sha"), State: req.State, Description: req.Description, Context: req.Context}
+	st := Status{Seq: s.next(), SHA: r.PathValue("sha"), State: req.State, Description: req.Description, Context: req.Context, TargetURL: req.TargetURL}
 	s.statuses = append(s.statuses, st)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{"id": st.Seq, "state": st.State, "context": st.Context})
