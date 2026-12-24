@@ -211,6 +211,7 @@ func TestPublishUpdatesAIPlaceholderWhenDeleteFails(t *testing.T) {
 	client.On("DeleteMessage", mock.Anything, mock.Anything, 43).Return(fmt.Errorf("bad gateway")).Once()
 	client.On("UpdateMessage", mock.Anything, mock.Anything, 43, mock.Anything).Return(nil).Once()
 	client.On("CommitStatus", mock.Anything, mock.Anything, pkg.StateSuccess).Return(nil).Once()
+	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("abc", nil).Once()
 
 	note := msg.NewMessage("repo", 1, 42, client)
 	note.AddNewApp(context.Background(), "app")

@@ -689,7 +689,7 @@ const (
 // headReadInterval is the pause before reading a different head again.
 var headReadInterval = time.Second
 
-// retirePlaceholders replaces this check's "running" comments once the PR has
+// retirePlaceholders replaces, or deletes, this check's "running" comments once the PR has
 // moved on. The newer check hides comments that exist when it starts, which
 // may be before these were posted, so they are not left saying the check is
 // running. Like a check the queue supersedes, it sets no status: the old
@@ -702,6 +702,14 @@ func (ce *CheckEvent) retirePlaceholders(ctx context.Context) {
 	for _, note := range []*msg.Message{ce.vcsNote, ce.aiNote} {
 		if note == nil {
 			continue
+		}
+		// with announce-no-changes off the comments just go, unless that fails
+		if ce.silentAboutNoChanges() {
+			err := ce.ctr.VcsClient.DeleteMessage(ctx, ce.pullRequest, note.NoteID)
+			if err == nil {
+				continue
+			}
+			ce.logger.Warn().Err(err).Msg("failed to delete the comment of a superseded check, updating it instead")
 		}
 		if err := ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, note.NoteID, []string{message}); err != nil {
 			ce.logger.Warn().Err(err).Msg("failed to update the comment of a superseded check")
