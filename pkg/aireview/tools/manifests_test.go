@@ -215,6 +215,17 @@ func TestContainsSecret(t *testing.T) {
 	assert.True(t, ContainsSecret("kind: List\nitems:\n- kind: Secret\n  data: {}\n"))
 	assert.True(t, ContainsSecret("kind: \"Secret\" # quoted\n"))
 	assert.False(t, ContainsSecret("kind: SecretProviderClass\n"))
-	assert.False(t, ContainsSecret("kind: ConfigMap\ndata:\n  note: kind: Secret\n"))
+	assert.True(t, ContainsSecret(`{"apiVersion":"v1","kind":"Secret","data":{"password":"cGFzcw=="}}`))
+	assert.True(t, ContainsSecret("{apiVersion: v1, kind: Secret, data: {}}"))
+	assert.False(t, ContainsSecret(`{"kind":"SecretProviderClass"}`))
 	assert.False(t, ContainsSecret("replicas: 3"))
+}
+
+// A Secret value that contains a header-like line doesn't end the Secret's
+// section early.
+func TestFilterDiffHeaderInsideValue(t *testing.T) {
+	diff := "===== /Secret default/db ======\n+  banner: |\n===== prod creds =====\n+  password: hunter2\n===== apps/Deployment default/web ======\n+replicas: 5\n"
+	got := FilterDiff(diff)
+	assert.NotContains(t, got, "hunter2")
+	assert.Contains(t, got, "replicas: 5")
 }

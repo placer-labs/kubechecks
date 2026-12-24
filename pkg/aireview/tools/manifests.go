@@ -44,19 +44,30 @@ func DiffTool(diff string) aireview.Tool {
 // Diff sections are delimited by "===== group/kind namespace/name ======" headers.
 // The header format is: "===== {Group}/{Kind} {Namespace}/{Name} ======"
 func FilterDiff(diff string) string {
-	sections := strings.Split(diff, "===== ")
-	var kept []string
-	for _, section := range sections {
-		if section == "" {
-			continue
-		}
-		if kind := extractKindFromDiffHeader(section); excludedKinds[kind] {
-			continue
-		}
-		kept = append(kept, "===== "+section)
+	// Split only at header lines: the text "===== " inside a resource's
+	// diff, such as a Secret value, must not start a new section.
+	starts := diffHeader.FindAllStringIndex(diff, -1)
+	if len(starts) == 0 {
+		return diff
 	}
-	return strings.Join(kept, "")
+	var kept strings.Builder
+	kept.WriteString(diff[:starts[0][0]])
+	for i, loc := range starts {
+		end := len(diff)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		section := diff[loc[0]:end]
+		if kind := extractKindFromDiffHeader(strings.TrimPrefix(section, "===== ")); excludedKinds[kind] {
+			continue
+		}
+		kept.WriteString(section)
+	}
+	return kept.String()
 }
+
+// diffHeader matches a diff section header line.
+var diffHeader = regexp.MustCompile(`(?m)^===== .* ======$`)
 
 // extractKindFromDiffHeader parses the Kind from a diff section header.
 // Header format: "{Group}/{Kind} {Namespace}/{Name} ======\n..."
@@ -160,10 +171,11 @@ func AppInfoTool(appName, namespace, cluster, project string, sourceInfo string)
 	)
 }
 
-// secretKind matches a "kind: Secret" line at any indent, so it also finds
-// Secrets in a List, in a Helm template that doesn't parse as YAML, and after
-// a "--- # comment" separator.
-var secretKind = regexp.MustCompile(`(?m)^[\s-]*kind:\s*["']?Secret["']?\s*(#.*)?$`)
+// secretKind matches "kind: Secret" anywhere in a file: at any indent, so it
+// finds Secrets in a List, in a Helm template that doesn't parse as YAML, and
+// after a "--- # comment" separator; and with a quoted key or a trailing
+// comma or brace, so it finds JSON and flow-style manifests.
+var secretKind = regexp.MustCompile(`(?m)["']?\bkind["']?\s*:\s*["']?Secret["']?\s*([,}#]|$)`)
 
 // ContainsSecret reports whether a file may define a Secret. It errs on the
 // side of yes: a file is only left out of the prompt, never changed.
