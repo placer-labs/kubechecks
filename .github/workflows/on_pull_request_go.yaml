@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/on_pull_request_go.yaml'
+      - '.tool-versions'
       - 'Makefile'
       - 'Dockerfile'
       - '*/**.go'
@@ -14,7 +15,7 @@ permissions: {}
 
 jobs:
   ci-golang:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -24,7 +25,17 @@ jobs:
           persist-credentials: false
 
       - name: Parse tool versions
-        uses: wistia/parse-tool-versions@fecb17a0772bd6f63716ed4476501da191fdc61d # v1.0.1
+        uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
+        with:
+          postfix: _tool_version
+
+      # Without this, make test and golangci-lint use whichever Go the runner
+      # image has on PATH, and go.mod only pins the minor (go 1.27.0).
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GOLANG_TOOL_VERSION }}
+          cache: false
 
       - name: Cache Go modules + build cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -39,7 +50,7 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.13
+          version: v${{ env.GOLANGCI_LINT_TOOL_VERSION }}
 
       - name: Run tests
         run: make test

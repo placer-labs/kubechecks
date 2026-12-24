@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.4
 
-# Build arguments for versions (read from .tool-versions)
+# Build arguments for versions. The Makefile, e2e and the placer image build
+# pass GOLANG_VERSION from .tool-versions; ALPINE_VERSION is defined here.
 ARG GOLANG_VERSION=1.27.5
 ARG ALPINE_VERSION=3.24
 

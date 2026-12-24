@@ -114,7 +114,8 @@ make push-multiarch IMAGE_REGISTRY=docker.io/myorg
 Versions are automatically read from `.tool-versions`:
 - `GOLANG_VERSION` - Go compiler version
 - `GOLANGCI_LINT_VERSION` - golangci-lint version
-- `ALPINE_VERSION` - Alpine base image version (3.24)
+- `ALPINE_VERSION` - Alpine base image version, from the `ARG ALPINE_VERSION`
+  default in the `Dockerfile` (not a tool, so not in `.tool-versions`)
 
 Git information is automatically extracted:
 - `GIT_COMMIT` - Short commit hash
