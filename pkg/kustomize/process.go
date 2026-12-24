@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -72,10 +73,19 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 		return nil, nil, errors.Wrapf(err, "failed to parse %q", absKustPath)
 	}
 
+	// fold deprecated fields (bases, env, helmChartInflationGenerator) into
+	// their replacements, as kustomize does
+	kust.FixKustomization()
+
 	// collect all the possible files and directories that kustomize can contain
 	var filesOrDirectories []string
-	filesOrDirectories = append(filesOrDirectories, kust.Bases...) // nolint:staticcheck // deprecated doesn't mean unused
 	filesOrDirectories = append(filesOrDirectories, kust.Resources...)
+	// generators, validators and transformers may be inline YAML
+	for _, entry := range slices.Concat(kust.Generators, kust.Validators, kust.Transformers) {
+		if !strings.Contains(entry, "\n") {
+			filesOrDirectories = append(filesOrDirectories, entry)
+		}
+	}
 
 	var directories []string
 	directories = append(directories, kust.Components...)
@@ -83,10 +93,54 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 	files = []string{"kustomization.yaml"}
 	files = append(files, kust.Configurations...)
 	files = append(files, kust.Crds...)
-	files = append(files, kust.Transformers...)
+	if path := kust.OpenAPI["path"]; path != "" {
+		files = append(files, path)
+	}
+	for _, replacement := range kust.Replacements {
+		if replacement.Path != "" {
+			files = append(files, replacement.Path)
+		}
+	}
 
+	chartHome := "charts"
+	if kust.HelmGlobals != nil && kust.HelmGlobals.ChartHome != "" {
+		chartHome = kust.HelmGlobals.ChartHome
+	}
+	// copied as they are, files or directories, without looking for a
+	// kustomization in them
+	var plainPaths []string
 	for _, helm := range kust.HelmCharts {
-		files = append(files, helm.ValuesFile)
+		if helm.ValuesFile != "" {
+			files = append(files, helm.ValuesFile)
+		}
+		files = append(files, helm.AdditionalValuesFiles...)
+		// a chart kept in the repository rather than pulled; kustomize keeps
+		// one pinned to a repo and version under <name>-<version>
+		if helm.Name != "" {
+			dir := helm.Name
+			if helm.Repo != "" && helm.Version != "" {
+				dir = helm.Name + "-" + helm.Version
+			}
+			plainPaths = append(plainPaths, filepath.Join(chartHome, dir))
+		}
+	}
+
+	generators := make([]types.GeneratorArgs, 0, len(kust.ConfigMapGenerator)+len(kust.SecretGenerator))
+	for _, configMap := range kust.ConfigMapGenerator {
+		generators = append(generators, configMap.GeneratorArgs)
+	}
+	for _, secret := range kust.SecretGenerator {
+		generators = append(generators, secret.GeneratorArgs)
+	}
+	for _, generator := range generators {
+		files = append(files, generator.EnvSources...)
+		for _, source := range generator.FileSources {
+			// "[key=]path", where path may be a directory
+			if _, path, ok := strings.Cut(source, "="); ok {
+				source = path
+			}
+			plainPaths = append(plainPaths, source)
+		}
 	}
 
 	for _, patch := range kust.Patches {
@@ -112,6 +166,7 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 	filesOrDirectories = cleanPaths(relBase, filesOrDirectories)
 	directories = cleanPaths(relBase, directories)
 	files = cleanPaths(relBase, files)
+	plainPaths = cleanPaths(relBase, plainPaths)
 
 	// figure out if these are files or directories
 	for _, fileOrDirectory := range filesOrDirectories {
@@ -120,7 +175,9 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 			return nil, nil, errors.Wrapf(err, "failed to stat %s", fileOrDirectory)
 		}
 
-		if stat, err := file.Stat(); err != nil {
+		stat, err := file.Stat()
+		_ = file.Close()
+		if err != nil {
 			return nil, nil, errors.Wrapf(err, "failed to stat %s", fileOrDirectory)
 		} else if stat.IsDir() {
 			directories = append(directories, fileOrDirectory)
@@ -129,8 +186,23 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 		}
 	}
 
+	var plainDirs []string
+	for _, path := range plainPaths {
+		stat, err := fs.Stat(sourceFS, path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			// a chart that is pulled, or a file kustomize will report missing
+		case err != nil:
+			return nil, nil, errors.Wrapf(err, "failed to stat %s", path)
+		case stat.IsDir():
+			plainDirs = append(plainDirs, path)
+		default:
+			files = append(files, path)
+		}
+	}
+
 	allFiles := append([]string(nil), files...)
-	var allDirs []string
+	allDirs := plainDirs
 
 	// process directories and add them
 	for _, relResource := range directories {
