@@ -7,17 +7,22 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ghodss/yaml"
 	"github.com/rs/zerolog/log"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/registry"
+	"helm.sh/helm/v4/pkg/action"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/registry"
 )
 
 // Cache manages downloaded and extracted Helm charts on disk.
 type Cache struct {
 	cacheDir string
 	mu       sync.Mutex
+
+	// registryOpts are extra options for the OCI registry client. Tests use it
+	// to trust an httptest server's certificate.
+	registryOpts []registry.ClientOption
 }
 
 // NewCache creates a new chart cache at the given directory.
@@ -159,7 +164,7 @@ func (c *Cache) chartPath(chart, version string) (string, error) {
 func (c *Cache) pullChart(repoURL, chart, version, destDir string) error {
 	settings := cli.New()
 
-	pull := action.NewPullWithOpts(action.WithConfig(&action.Configuration{}))
+	pull := action.NewPull(action.WithConfig(&action.Configuration{}))
 	pull.Settings = settings
 	pull.Untar = true
 	pull.UntarDir = destDir
@@ -171,7 +176,7 @@ func (c *Cache) pullChart(repoURL, chart, version, destDir string) error {
 		chartRef = fmt.Sprintf("%s/%s", strings.TrimSuffix(repoURL, "/"), chart)
 
 		// Set up OCI registry client
-		regClient, err := registry.NewClient()
+		regClient, err := registry.NewClient(c.registryOpts...)
 		if err != nil {
 			return fmt.Errorf("failed to create registry client: %w", err)
 		}
@@ -186,29 +191,11 @@ func (c *Cache) pullChart(repoURL, chart, version, destDir string) error {
 	return err
 }
 
-// ChartDependency represents a dependency from Chart.yaml.
-type ChartDependency struct {
-	Name       string `json:"name" yaml:"name"`
-	Version    string `json:"version" yaml:"version"`
-	Repository string `json:"repository" yaml:"repository"`
-}
-
-// chartYAML is the minimal structure of a Chart.yaml for parsing dependencies.
-type chartYAML struct {
-	Dependencies []ChartDependency `json:"dependencies" yaml:"dependencies"`
-}
-
 // ParseDependencies reads a Chart.yaml file and returns its dependencies.
-func ParseDependencies(chartYAMLPath string) ([]ChartDependency, error) {
-	data, err := os.ReadFile(chartYAMLPath)
+func ParseDependencies(chartYAMLPath string) ([]*chart.Dependency, error) {
+	metadata, err := chartutil.LoadChartfile(chartYAMLPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read Chart.yaml: %w", err)
+		return nil, fmt.Errorf("failed to load Chart.yaml: %w", err)
 	}
-
-	var chart chartYAML
-	if err := yaml.Unmarshal(data, &chart); err != nil {
-		return nil, fmt.Errorf("failed to parse Chart.yaml: %w", err)
-	}
-
-	return chart.Dependencies, nil
+	return metadata.Dependencies, nil
 }
