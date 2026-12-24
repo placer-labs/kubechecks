@@ -615,21 +615,47 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 }
 
 // timeoutReportTimeout bounds posting the results of a check that timed out.
-const timeoutReportTimeout = 10 * time.Second
+// It stays under queue.DefaultCancelGrace: a shutdown can't cancel this
+// report, so the pod may exit while it runs.
+const timeoutReportTimeout = 6 * time.Second
 
 // publish writes the results into the check's comment and the AI review
 // comment, and sets the commit status. If the check timed out, it still
-// posts what finished, with a note, on a short context of its own, and the
-// status is at least an error: a comment left at "running" would hide the
-// results that did come in.
+// posts what finished, with a note, and the status is at least an error: a
+// comment left at "running" would hide the results that did come in.
 func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
-	reportCtx, note := ctx, ""
+	// Aggregating the AI reviews can take a while. Once ctx is done it falls
+	// back to the raw reviews right away.
+	var (
+		aiComment   string
+		aiState     pkg.CommitState
+		suggestions []vcs.ReviewSuggestion
+	)
+	if ce.aiNote != nil {
+		aiComment, aiState, suggestions = ce.buildAIReviewComment(ctx)
+	}
+
+	// Decided only now, as the deadline can pass while the reviews aggregate.
 	timedOut := ctx.Err() != nil && !stoppedByQueue(ctx)
+	reportCtx, cancel := reportContext(ctx, timedOut)
+	defer cancel()
+	note := ""
 	if timedOut {
-		var cancel context.CancelFunc
-		reportCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), timeoutReportTimeout)
-		defer cancel()
 		note = fmt.Sprintf(timedOutNote, ce.ctr.Config.ReplanCommentMessage)
+	}
+
+	worstStatus := ce.vcsNote.WorstState()
+	if ce.aiNote != nil {
+		// Factor AI review state into overall commit status
+		worstStatus = pkg.WorstState(worstStatus, pkg.BestState(aiState, ce.ctr.Config.WorstAIReviewState))
+	}
+	if timedOut {
+		worstStatus = pkg.WorstState(worstStatus, pkg.StateError)
+		// The status goes first, on half the time: the comments can be slow,
+		// and nothing sets the status after this if the pod exits meanwhile.
+		statusCtx, cancelStatus := context.WithTimeout(reportCtx, timeoutReportTimeout/2)
+		ce.CommitStatus(statusCtx, worstStatus)
+		cancelStatus()
 	}
 
 	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{
@@ -648,12 +674,7 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 	// returned once the commit status is set, the checks did run
 	postErr := ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
 
-	worstStatus := ce.vcsNote.WorstState()
-
-	// Update the AI review comment with aggregated results. On a timeout ctx
-	// is done, so aggregation falls back to the raw reviews right away.
 	if ce.aiNote != nil {
-		aiComment, aiWorstState, suggestions := ce.buildAIReviewComment(ctx)
 		if note != "" {
 			aiComment += "\n\n" + note
 		}
@@ -672,15 +693,11 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 				ce.logger.Error().Caller().Err(err).Msg("failed to post AI review suggestions")
 			}
 		}
-		// Factor AI review state into overall commit status
-		cappedAIState := pkg.BestState(aiWorstState, ce.ctr.Config.WorstAIReviewState)
-		worstStatus = pkg.WorstState(worstStatus, cappedAIState)
 	}
 
-	if timedOut {
-		worstStatus = pkg.WorstState(worstStatus, pkg.StateError)
+	if !timedOut {
+		ce.CommitStatus(reportCtx, worstStatus)
 	}
-	ce.CommitStatus(reportCtx, worstStatus)
 
 	if postErr != nil {
 		return fmt.Errorf("failed to push comment: %w", postErr)
@@ -689,6 +706,37 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 		return fmt.Errorf("check timed out: %w", ctx.Err())
 	}
 	return nil
+}
+
+// reportContext is what publish posts on. It outlives the check's deadline:
+// a check that timed out gets timeoutReportTimeout to report, and one that
+// finished in time keeps that long past its deadline, so its posts aren't cut
+// off half way. A cancel by the queue (a newer commit, or shutdown) still
+// stops it.
+func reportContext(ctx context.Context, timedOut bool) (context.Context, context.CancelFunc) {
+	base := context.WithoutCancel(ctx)
+	var (
+		reportCtx context.Context
+		cancel    context.CancelFunc
+	)
+	deadline, hasDeadline := ctx.Deadline()
+	switch {
+	case timedOut:
+		reportCtx, cancel = context.WithTimeout(base, timeoutReportTimeout)
+	case hasDeadline:
+		reportCtx, cancel = context.WithDeadline(base, deadline.Add(timeoutReportTimeout))
+	default:
+		reportCtx, cancel = context.WithCancel(base)
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if stoppedByQueue(ctx) {
+			cancel()
+		}
+	})
+	return reportCtx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func (ce *CheckEvent) removeApp(app v1alpha1.Application) {
