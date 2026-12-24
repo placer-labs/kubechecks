@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/git"
+	"github.com/zapier/kubechecks/pkg/helmchart"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -788,7 +789,7 @@ func (s set[T]) Minus(other set[T]) set[T] {
 	return result
 }
 
-func TestParseChartYAML(t *testing.T) {
+func TestParseChartDependencies(t *testing.T) {
 	// Create a temporary directory for test files
 	tempDir := t.TempDir()
 
@@ -857,7 +858,7 @@ dependencies:
 			require.NoError(t, err)
 
 			// Call the function
-			deps, err := parseChartYAML(chartPath)
+			deps, err := helmchart.ParseDependencies(chartPath)
 
 			// Check error
 			if tc.expectError {
