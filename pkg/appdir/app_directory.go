@@ -169,8 +169,14 @@ func shouldInclude(app v1alpha1.Application, targetBranch string) bool {
 }
 
 func (d *AppDirectory) GetApps(filter func(stub v1alpha1.Application) bool) []v1alpha1.Application {
-	var result []v1alpha1.Application
-	for _, value := range d.appsMap {
+	return filterValues(d.appsMap, filter)
+}
+
+// filterValues returns the values of m that filter keeps, or all of them if
+// filter is nil, in map order.
+func filterValues[T any](m map[string]T, filter func(T) bool) []T {
+	var result []T
+	for _, value := range m {
 		if filter != nil && !filter(value) {
 			continue
 		}
