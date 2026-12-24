@@ -17,14 +17,15 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	repoapiclient "github.com/argoproj/argo-cd/v3/reposerver/apiclient"
 	"github.com/argoproj/argo-cd/v3/util/argo"
+	"github.com/argoproj/argo-cd/v3/util/db"
 	"github.com/argoproj/argo-cd/v3/util/tgzstream"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/git"
+	"github.com/zapier/kubechecks/pkg/helmchart"
 	"github.com/zapier/kubechecks/pkg/kustomize"
 	"github.com/zapier/kubechecks/pkg/vcs"
-	"gopkg.in/yaml.v3"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
 )
 
@@ -137,17 +138,78 @@ func isExternalHelmChart(source v1alpha1.ApplicationSource) bool {
 	return false
 }
 
-// appInstanceName returns the app instance name exactly as Argo CD records it in
+// AppInstanceName returns the app instance name exactly as Argo CD records it in
 // resource tracking ids. Under apps-in-any-namespace an Application living outside
 // the Argo CD controller namespace is qualified as `<appNamespace>_<appName>`, so
-// rendering with the bare name stamps every manifest with a tracking id that
-// disagrees with the live one and shows up as a spurious annotation diff.
-func (a *ArgoClient) appInstanceName(app v1alpha1.Application, argoSettings *settings.Settings) string {
+// using the bare name stamps every manifest with a tracking id that disagrees
+// with the live one and shows up as a spurious annotation diff. defaultNamespace
+// (kubechecks' --argocd-api-namespace) is used when the settings do not name the
+// controller namespace.
+func AppInstanceName(app v1alpha1.Application, argoSettings *settings.Settings, defaultNamespace string) string {
 	controllerNamespace := argoSettings.GetControllerNamespace()
 	if controllerNamespace == "" {
-		controllerNamespace = a.cfg.ArgoCDNamespace
+		controllerNamespace = defaultNamespace
 	}
 	return app.InstanceName(controllerNamespace)
+}
+
+// manifestRequestInputs holds what a repo-server ManifestRequest needs besides
+// the app and source, gathered as argocd-server's ApplicationService.GetManifests
+// gathers them.
+type manifestRequestInputs struct {
+	settings           *settings.Settings
+	cluster            *v1alpha1.Cluster
+	project            *v1alpha1.AppProject
+	helmRepos          []*v1alpha1.Repository
+	helmCreds          []*v1alpha1.RepoCreds
+	helmOptions        *v1alpha1.HelmOptions
+	kustomizeOptions   *v1alpha1.KustomizeOptions
+	enabledSourceTypes map[string]bool
+	refSources         v1alpha1.RefTargetRevisionMapping
+	defaultNamespace   string
+}
+
+// newManifestRequest builds the repo-server request for one source of app the
+// way argocd-server's ApplicationService.GetManifests does (server/application,
+// Argo CD v3.6): same fields, Kustomize settings from the settings manager
+// (the settings API leaves out the configured Kustomize versions), the
+// manifest-generate-paths annotation, and HasMultipleSources from the app's own
+// spec.
+func newManifestRequest(app v1alpha1.Application, source v1alpha1.ApplicationSource, repo *v1alpha1.Repository, in manifestRequestInputs) *repoapiclient.ManifestRequest {
+	return &repoapiclient.ManifestRequest{
+		Repo:                            repo,
+		Revision:                        source.TargetRevision,
+		AppLabelKey:                     in.settings.AppLabelKey,
+		AppName:                         AppInstanceName(app, in.settings, in.defaultNamespace),
+		InstallationID:                  in.settings.GetInstallationID(),
+		Namespace:                       app.Spec.Destination.Namespace,
+		ApplicationSource:               &source,
+		Repos:                           in.helmRepos,
+		KustomizeOptions:                in.kustomizeOptions,
+		KubeVersion:                     in.cluster.Info.ServerVersion,
+		ApiVersions:                     in.cluster.Info.APIVersions,
+		HelmRepoCreds:                   in.helmCreds,
+		HelmOptions:                     in.helmOptions,
+		TrackingMethod:                  in.settings.TrackingMethod,
+		EnabledSourceTypes:              in.enabledSourceTypes,
+		ProjectName:                     in.project.Name,
+		ProjectSourceRepos:              in.project.Spec.SourceRepos,
+		HasMultipleSources:              app.Spec.HasMultipleSources(),
+		RefSources:                      in.refSources,
+		AnnotationManifestGeneratePaths: app.GetAnnotation(v1alpha1.AnnotationKeyManifestGeneratePaths),
+	}
+}
+
+// repositoryFor resolves the repository as Argo CD stores it, with its
+// credentials and proxy. If that fails, the request goes out with the bare URL,
+// as it always did before.
+func repositoryFor(ctx context.Context, argoDB db.ArgoDB, repoURL, project string) *v1alpha1.Repository {
+	repo, err := argoDB.GetRepository(ctx, repoURL, project)
+	if err != nil {
+		log.Warn().Err(err).Str("repoURL", repoURL).Msg("could not resolve repository credentials; proceeding without them")
+		return &v1alpha1.Repository{Repo: repoURL}
+	}
+	return repo
 }
 
 // generateManifestForExternalChart handles manifest generation for external Helm chart
@@ -227,34 +289,23 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 		return nil, fmt.Errorf("failed to get ref sources: %w", err)
 	}
 
-	// Resolve the repository object so repo-server has credentials for the chart registry.
-	repo, err := argoDB.GetRepository(ctx, source.RepoURL, app.Spec.Project)
+	kustomizeOptions, err := settingsMgr.GetKustomizeSettings()
 	if err != nil {
-		log.Warn().Err(err).Str("repoURL", source.RepoURL).Msg("could not resolve repository credentials; proceeding without them")
-		repo = &v1alpha1.Repository{Repo: source.RepoURL}
+		return nil, fmt.Errorf("error getting kustomize settings: %w", err)
 	}
 
-	q := repoapiclient.ManifestRequest{
-		Repo:               repo,
-		Revision:           source.TargetRevision,
-		AppLabelKey:        argoSettings.AppLabelKey,
-		AppName:            a.appInstanceName(app, argoSettings),
-		InstallationID:     argoSettings.GetInstallationID(),
-		Namespace:          app.Spec.Destination.Namespace,
-		ApplicationSource:  &source,
-		Repos:              permittedHelmRepos,
-		KustomizeOptions:   argoSettings.KustomizeOptions,
-		KubeVersion:        clusterData.Info.ServerVersion,
-		ApiVersions:        clusterData.Info.APIVersions,
-		HelmRepoCreds:      permittedHelmCredentials,
-		HelmOptions:        helmOptions,
-		TrackingMethod:     argoSettings.TrackingMethod,
-		EnabledSourceTypes: enabledSourceTypes,
-		ProjectName:        proj.Name,
-		ProjectSourceRepos: proj.Spec.SourceRepos,
-		HasMultipleSources: app.Spec.HasMultipleSources(),
-		RefSources:         refSources,
-	}
+	q := newManifestRequest(app, source, repositoryFor(ctx, argoDB, source.RepoURL, proj.Name), manifestRequestInputs{
+		settings:           argoSettings,
+		cluster:            clusterData,
+		project:            proj,
+		helmRepos:          permittedHelmRepos,
+		helmCreds:          permittedHelmCredentials,
+		helmOptions:        helmOptions,
+		kustomizeOptions:   kustomizeOptions,
+		enabledSourceTypes: enabledSourceTypes,
+		refSources:         refSources,
+		defaultNamespace:   a.cfg.ArgoCDNamespace,
+	})
 
 	repoClient, conn, err := a.createRepoServerClient()
 	if err != nil {
@@ -263,7 +314,7 @@ func (a *ArgoClient) generateManifestForExternalChart(ctx context.Context, app v
 	defer pkg.WithErrorLogging(conn.Close, "failed to close connection")
 
 	log.Debug().Caller().Str("app", app.Name).Msg("calling GenerateManifest for external Helm chart")
-	resp, err := repoClient.GenerateManifest(ctx, &q)
+	resp, err := repoClient.GenerateManifest(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate manifests for external Helm chart %s: %w", app.Name, err)
 	}
@@ -400,34 +451,28 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 		return nil, fmt.Errorf("error getting settings enabled source types: %w", err)
 	}
 
-	refSources, err := argo.GetRefSources(context.Background(), app.Spec.Sources, app.Spec.Project, argoDB.GetRepository, []string{})
+	kustomizeOptions, err := settingsMgr.GetKustomizeSettings()
+	if err != nil {
+		return nil, fmt.Errorf("error getting kustomize settings: %w", err)
+	}
+
+	refSources, err := argo.GetRefSources(ctx, app.Spec.Sources, app.Spec.Project, argoDB.GetRepository, []string{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ref sources: %w", err)
 	}
 
-	app.Spec.Sources = append([]v1alpha1.ApplicationSource{source}, refs...)
-
-	q := repoapiclient.ManifestRequest{
-		Repo:               &v1alpha1.Repository{Repo: source.RepoURL},
-		Revision:           source.TargetRevision,
-		AppLabelKey:        argoSettings.AppLabelKey,
-		AppName:            a.appInstanceName(app, argoSettings),
-		InstallationID:     argoSettings.GetInstallationID(),
-		Namespace:          app.Spec.Destination.Namespace,
-		ApplicationSource:  &source,
-		Repos:              permittedHelmRepos,
-		KustomizeOptions:   argoSettings.KustomizeOptions,
-		KubeVersion:        clusterData.Info.ServerVersion,
-		ApiVersions:        clusterData.Info.APIVersions,
-		HelmRepoCreds:      permittedHelmCredentials,
-		HelmOptions:        helmOptions,
-		TrackingMethod:     argoSettings.TrackingMethod,
-		EnabledSourceTypes: enabledSourceTypes,
-		ProjectName:        proj.Name,
-		ProjectSourceRepos: proj.Spec.SourceRepos,
-		HasMultipleSources: app.Spec.HasMultipleSources(),
-		RefSources:         refSources,
-	}
+	q := newManifestRequest(app, source, repositoryFor(ctx, argoDB, source.RepoURL, proj.Name), manifestRequestInputs{
+		settings:           argoSettings,
+		cluster:            clusterData,
+		project:            proj,
+		helmRepos:          permittedHelmRepos,
+		helmCreds:          permittedHelmCredentials,
+		helmOptions:        helmOptions,
+		kustomizeOptions:   kustomizeOptions,
+		enabledSourceTypes: enabledSourceTypes,
+		refSources:         refSources,
+		defaultNamespace:   a.cfg.ArgoCDNamespace,
+	})
 
 	// creating a new client forces grpc to create a new connection, which causes
 	//the k8s load balancer to select a new pod, balancing requests among all repo-server pods.
@@ -447,7 +492,7 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	log.Debug().Caller().Str("app", app.Name).Msg("sending request to repo server")
 	if err := stream.Send(&repoapiclient.ManifestRequestWithFiles{
 		Part: &repoapiclient.ManifestRequestWithFiles_Request{
-			Request: &q,
+			Request: q,
 		},
 	}); err != nil {
 		return nil, errors.Wrap(err, "failed to send request")
@@ -464,7 +509,13 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 		return nil, errors.Wrap(err, "failed to send metadata")
 	}
 
-	err = sendFile(ctx, stream, f)
+	err = sendFile(ctx, f, func(chunk []byte) error {
+		return stream.Send(&repoapiclient.ManifestRequestWithFiles{
+			Part: &repoapiclient.ManifestRequestWithFiles_Chunk{
+				Chunk: &repoapiclient.ManifestFileChunk{Chunk: chunk},
+			},
+		})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to send manifest stream file: %w", err)
 	}
@@ -478,6 +529,11 @@ func (a *ArgoClient) generateManifests(ctx context.Context, app v1alpha1.Applica
 	return response.Manifests, nil
 }
 
+// copyDir copies src into dst, overwriting files and copying the content of
+// symlinked files. os.CopyFS does neither: it fails with fs.ErrExist on files
+// that are already there (processLocalHelmDependency copies charts into an
+// already copied app dir) and recreates symlinks, which would dangle once a
+// link pointing outside the app dir is packaged.
 func copyDir(fs filesys.FileSystem, src, dst string) error {
 
 	if !fs.Exists(dst) {
@@ -576,32 +632,6 @@ func processLocalHelmDependency(
 	return nil
 }
 
-// parseChartYAML reads and parses a Chart.yaml file to extract dependencies
-func parseChartYAML(chartPath string) ([]struct {
-	Name       string `yaml:"name"`
-	Version    string `yaml:"version"`
-	Repository string `yaml:"repository"`
-}, error) {
-	content, err := os.ReadFile(chartPath)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to read Chart.yaml")
-	}
-
-	var chart struct {
-		Dependencies []struct {
-			Name       string `yaml:"name"`
-			Version    string `yaml:"version"`
-			Repository string `yaml:"repository"`
-		} `yaml:"dependencies"`
-	}
-
-	if err := yaml.Unmarshal(content, &chart); err != nil {
-		return nil, errors.Wrap(err, "failed to parse Chart.yaml")
-	}
-
-	return chart.Dependencies, nil
-}
-
 // packageApp packages an Argo CD application source and its dependencies into a temporary directory.
 // It copies the source files and processes both Kustomize and Helm dependencies.
 func packageApp(
@@ -655,7 +685,7 @@ func packageApp(
 		chartPath := filepath.Join(srcAppPath, "Chart.yaml")
 		if _, err := os.Stat(chartPath); err == nil {
 			log.Debug().Caller().Str("chartPath", chartPath).Msg("processing helm dependencies")
-			deps, err := parseChartYAML(chartPath)
+			deps, err := helmchart.ParseDependencies(chartPath)
 			if err != nil {
 				return "", errors.Wrap(err, "failed to parse Chart.yaml")
 			}
@@ -787,29 +817,21 @@ func splitRefFromPath(file string) (string, string, error) {
 	return match[1], match[2], nil
 }
 
-type sender interface {
-	Send(*repoapiclient.ManifestRequestWithFiles) error
-}
-
-func sendFile(ctx context.Context, sender sender, file *os.File) error {
+// sendFile streams file in 1 KiB chunks through send, as Argo CD's
+// util/manifeststream does. Its sendFile is unexported and tied to the
+// API-server message type, and its exported helpers compress the directory
+// themselves without an exclusion list (kubechecks drops .git), so the loop
+// lives here.
+func sendFile(ctx context.Context, file *os.File, send func(chunk []byte) error) error {
 	reader := bufio.NewReader(file)
 	chunk := make([]byte, 1024)
 	for {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("client stream context error: %w", err)
-			}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("client stream context error: %w", err)
 		}
 		n, err := reader.Read(chunk)
 		if n > 0 {
-			fr := &repoapiclient.ManifestRequestWithFiles{
-				Part: &repoapiclient.ManifestRequestWithFiles_Chunk{
-					Chunk: &repoapiclient.ManifestFileChunk{
-						Chunk: chunk[:n],
-					},
-				},
-			}
-			if e := sender.Send(fr); e != nil {
+			if e := send(chunk[:n]); e != nil {
 				return fmt.Errorf("error sending stream: %w", e)
 			}
 		}

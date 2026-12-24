@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/zapier/kubechecks/pkg"
+	"github.com/zapier/kubechecks/pkg/argo_client"
 	"github.com/zapier/kubechecks/pkg/checks"
 	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/telemetry"
@@ -331,17 +332,10 @@ func getResources(ctx context.Context, request checks.Request) ([]*argoappv1.Res
 	return resources.Items, nil
 }
 
-// appInstanceName returns the app instance name exactly as Argo CD records it in
-// resource tracking ids. Under apps-in-any-namespace an Application living outside
-// the Argo CD controller namespace is qualified as `<appNamespace>_<appName>`, so
-// diffing against the bare name reports a tracking-id change on every resource of
-// every such app.
+// appInstanceName returns the app instance name Argo CD records in resource
+// tracking ids; see argo_client.AppInstanceName.
 func appInstanceName(request checks.Request, argoSettings *settings.Settings) string {
-	controllerNamespace := argoSettings.GetControllerNamespace()
-	if controllerNamespace == "" {
-		controllerNamespace = request.Container.Config.ArgoCDNamespace
-	}
-	return request.App.InstanceName(controllerNamespace)
+	return argo_client.AppInstanceName(request.App, argoSettings, request.Container.Config.ArgoCDNamespace)
 }
 
 func getArgoSettings(ctx context.Context, request checks.Request) (*settings.Settings, error) {

@@ -75,7 +75,10 @@ argocd_token="$header.$payload.$signature"
 tokens="[{\\\"id\\\":\\\"e2e\\\",\\\"iat\\\":$now}]"
 secret_patch="{\"stringData\":{\"server.secretkey\":\"$secretkey\",\"accounts.kubechecks.tokens\":\"$tokens\"}}"
 k -n argocd patch secret argocd-secret --type merge -p "$secret_patch" >/dev/null
-k -n argocd patch configmap argocd-cm --type merge -p '{"data":{"accounts.kubechecks":"apiKey","timeout.reconciliation":"30s"}}' >/dev/null
+# kustomize.path.v5-e2e registers the image's own kustomize under a name, so
+# e2e-kustomize can pin it: kubechecks must pass Argo CD's Kustomize versions
+# to the repo-server or that app fails to render.
+k -n argocd patch configmap argocd-cm --type merge -p '{"data":{"accounts.kubechecks":"apiKey","timeout.reconciliation":"30s","kustomize.path.v5-e2e":"/usr/local/bin/kustomize"}}' >/dev/null
 k -n argocd patch configmap argocd-rbac-cm --type merge -p '{"data":{"policy.csv":"g, kubechecks, role:readonly\n"}}' >/dev/null
 k -n argocd rollout restart deployment/argocd-server >/dev/null
 for d in deployment/argocd-server deployment/argocd-repo-server deployment/argocd-redis statefulset/argocd-application-controller; do
