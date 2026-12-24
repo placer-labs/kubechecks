@@ -2,9 +2,7 @@ package argo_client
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/applicationset"
@@ -14,6 +12,7 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/application"
 	"github.com/argoproj/argo-cd/v3/pkg/apiclient/cluster"
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
+	"github.com/pkg/errors"
 
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/telemetry"
@@ -27,11 +26,22 @@ var ErrNoVersionFound = errors.New("no kubernetes version found")
 // It returns the found Application and any error encountered during the process.
 // If successful, the Application client connection is closed before returning.
 func (a *ArgoClient) GetApplicationByName(ctx context.Context, name string) (*v1alpha1.Application, error) {
-	return callArgo(ctx, "GetApplicationByName", a.GetApplicationClient,
-		"Argo Get Application error", "failed to retrieve the application",
-		func(ctx context.Context, c application.ApplicationServiceClient) (*v1alpha1.Application, error) {
-			return c.Get(ctx, &application.ApplicationQuery{Name: &name})
-		})
+	ctx, span := tracer.Start(ctx, "GetApplicationByName")
+	defer span.End()
+
+	closer, appClient, err := a.GetApplicationClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer pkg.WithErrorLogging(closer.Close, "failed to close connection")
+
+	resp, err := appClient.Get(ctx, &application.ApplicationQuery{Name: &name})
+	if err != nil {
+		telemetry.SetError(span, err, "Argo Get Application error")
+		return nil, fmt.Errorf("failed to retrieve the application: %w", err)
+	}
+
+	return resp, nil
 }
 
 // GetKubernetesVersionByApplication is a method on the ArgoClient struct that takes a context and an application name as parameters,
@@ -83,11 +93,22 @@ func (a *ArgoClient) GetKubernetesVersionByApplication(ctx context.Context, app 
 // It returns the found ApplicationList and any error encountered during the process.
 // If successful, the Application client connection is closed before returning.
 func (a *ArgoClient) GetApplicationsByLabels(ctx context.Context, labels string) (*v1alpha1.ApplicationList, error) {
-	return callArgo(ctx, "GetApplicationsByLabels", a.GetApplicationClient,
-		"Argo List Application error", "failed to retrieve applications from labels",
-		func(ctx context.Context, c application.ApplicationServiceClient) (*v1alpha1.ApplicationList, error) {
-			return c.List(ctx, &application.ApplicationQuery{Selector: &labels})
-		})
+	ctx, span := tracer.Start(ctx, "GetApplicationsByLabels")
+	defer span.End()
+
+	closer, appClient, err := a.GetApplicationClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer pkg.WithErrorLogging(closer.Close, "failed to close connection")
+
+	resp, err := appClient.List(ctx, &application.ApplicationQuery{Selector: &labels})
+	if err != nil {
+		telemetry.SetError(span, err, "Argo List Application error")
+		return nil, fmt.Errorf("failed to retrieve applications from labels: %w", err)
+	}
+
+	return resp, nil
 }
 
 // GetApplicationsByAppset takes a context and an appset, then queries the Argo Application client to retrieve the Applications managed by the appset
@@ -98,46 +119,37 @@ func (a *ArgoClient) GetApplicationsByAppset(ctx context.Context, name string) (
 }
 
 func (a *ArgoClient) GetApplications(ctx context.Context) (*v1alpha1.ApplicationList, error) {
-	return callArgo(ctx, "GetApplications", a.GetApplicationClient,
-		"Argo List All Applications error", "failed to list applications",
-		func(ctx context.Context, c application.ApplicationServiceClient) (*v1alpha1.ApplicationList, error) {
-			return c.List(ctx, new(application.ApplicationQuery))
-		})
-}
-
-func (a *ArgoClient) GetApplicationSets(ctx context.Context) (*v1alpha1.ApplicationSetList, error) {
-	// The span keeps its historical name.
-	return callArgo(ctx, "GetApplications", a.GetApplicationSetClient,
-		"Argo List All Application Sets error", "failed to list application sets",
-		func(ctx context.Context, c applicationset.ApplicationSetServiceClient) (*v1alpha1.ApplicationSetList, error) {
-			return c.List(ctx, new(applicationset.ApplicationSetListQuery))
-		})
-}
-
-// callArgo runs one Argo CD API call in a span, on a client it opens and
-// closes. A failure is recorded on the span as spanErr and returned wrapped
-// in msg.
-func callArgo[C, R any](
-	ctx context.Context,
-	spanName string,
-	open func(context.Context) (io.Closer, C, error),
-	spanErr, msg string,
-	call func(context.Context, C) (R, error),
-) (R, error) {
-	ctx, span := tracer.Start(ctx, spanName)
+	ctx, span := tracer.Start(ctx, "GetApplications")
 	defer span.End()
 
-	var zero R
-	closer, client, err := open(ctx)
+	closer, appClient, err := a.GetApplicationClient(ctx)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	defer pkg.WithErrorLogging(closer.Close, "failed to close connection")
 
-	resp, err := call(ctx, client)
+	resp, err := appClient.List(ctx, new(application.ApplicationQuery))
 	if err != nil {
-		telemetry.SetError(span, err, spanErr)
-		return zero, fmt.Errorf("%s: %w", msg, err)
+		telemetry.SetError(span, err, "Argo List All Applications error")
+		return nil, errors.Wrap(err, "failed to list applications")
+	}
+	return resp, nil
+}
+
+func (a *ArgoClient) GetApplicationSets(ctx context.Context) (*v1alpha1.ApplicationSetList, error) {
+	ctx, span := tracer.Start(ctx, "GetApplications")
+	defer span.End()
+
+	closer, appClient, err := a.GetApplicationSetClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer pkg.WithErrorLogging(closer.Close, "failed to close connection")
+
+	resp, err := appClient.List(ctx, new(applicationset.ApplicationSetListQuery))
+	if err != nil {
+		telemetry.SetError(span, err, "Argo List All Application Sets error")
+		return nil, errors.Wrap(err, "failed to list application sets")
 	}
 	return resp, nil
 }
