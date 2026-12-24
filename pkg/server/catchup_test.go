@@ -29,6 +29,7 @@ func testCatchUp(client vcs.Client, repos ...string) (*catchUp, *[]int) {
 		now:     time.Now,
 
 		pendingWait: time.Millisecond,
+		maxPerRepo:  100,
 	}, &queued
 }
 
@@ -92,31 +93,42 @@ func TestCatchUpWaitsForAppsAndFiltersLabels(t *testing.T) {
 	assert.Equal(t, []int{2}, *queued)
 }
 
-// A full queue is retried; a queue that shuts down stops the catch-up; a
-// failing repository does not stop the next one.
+// A full queue skips the rest of that repository, a failing repository
+// doesn't stop the next one, and a queue that shuts down stops the catch-up.
 func TestCatchUpEnqueueErrors(t *testing.T) {
 	client := vcsmocks.NewMockClient(t)
 	client.On("ListOpenPullRequests", mock.Anything, "broken/repo").Return(nil, errors.New("not found")).Once()
-	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}}, nil).Once()
-	client.On("ListOpenPullRequests", mock.Anything, "other/repo").Return([]vcs.PullRequest{{CheckID: 3}}, nil).Maybe()
+	client.On("ListOpenPullRequests", mock.Anything, "full/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}}, nil).Once()
+	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 3}, {CheckID: 4}}, nil).Once()
 	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(vcs.CheckStatus{}, nil)
 
-	c, _ := testCatchUp(client, "broken/repo", "owner/repo", "other/repo")
-	c.retries, c.retryInterval = 2, time.Millisecond
+	c, _ := testCatchUp(client, "broken/repo", "full/repo", "owner/repo", "never/reached")
 	var attempts []int
 	c.enqueue = func(_ context.Context, pr vcs.PullRequest) error {
 		attempts = append(attempts, pr.CheckID)
-		switch {
-		case pr.CheckID == 1 && len(attempts) < 2:
+		switch pr.CheckID {
+		case 1:
 			return errors.New("queue full")
-		case pr.CheckID == 2:
+		case 4:
 			return queue.ErrShuttingDown
 		}
 		return nil
 	}
 
 	c.run(context.Background())
-	assert.Equal(t, []int{1, 1, 2}, attempts, "PR 1 retried once, PR 2 stops the catch-up before other/repo")
+	assert.Equal(t, []int{1, 3, 4}, attempts, "PR 2 skipped after the full queue; shutdown stops before never/reached")
+}
+
+// The catch-up queues at most maxPerRepo checks per repository, leaving room
+// for webhooks.
+func TestCatchUpLeavesRoomInQueue(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}, {CheckID: 3}}, nil).Once()
+	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(vcs.CheckStatus{}, nil)
+	c, queued := testCatchUp(client, "owner/repo")
+	c.maxPerRepo = 2
+	c.run(context.Background())
+	assert.Equal(t, []int{1, 2}, *queued)
 }
 
 func TestCatchUpOffWithoutRepos(t *testing.T) {
@@ -124,8 +136,9 @@ func TestCatchUpOffWithoutRepos(t *testing.T) {
 	assert.Equal(t, []string{"a/b", "c/d"}, catchUpRepos([]string{" a/b", "", "c/d"}))
 
 	client := vcsmocks.NewMockClient(t) // no calls expected
-	srv := NewServer(container.Container{VcsClient: client, Config: config.ServerConfig{CatchupRepos: []string{""}}}, nil, nil)
+	srv := NewServer(container.Container{VcsClient: client, Config: config.ServerConfig{CatchupRepos: []string{""}, MaxRepoWorkerQueueSize: 100}}, nil, nil)
 	c := srv.newCatchUp(0)
+	assert.Equal(t, 50, c.maxPerRepo)
 	c.ready = func() error { t.Fatal("waited for apps with no repos configured"); return nil }
 	c.run(context.Background())
 	require.Empty(t, c.repos)

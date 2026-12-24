@@ -505,3 +505,32 @@ func TestSupersedeIfHeadCancelsOnlyItsRun(t *testing.T) {
 		})
 	}
 }
+
+// The catch-up doesn't queue a commit a webhook already queued.
+func TestCatchUpSkipsQueuedCommit(t *testing.T) {
+	started := make(chan vcs.PullRequest, 4)
+	release := make(chan struct{})
+	qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		started <- pr
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	webhook := prAt("one")
+	webhook.PullRequest.Trigger = vcs.TriggerOpened
+	require.NoError(t, qm.Enqueue(context.Background(), webhook))
+	<-started
+	catchUp := prAt("one")
+	catchUp.PullRequest.Trigger = vcs.TriggerCatchUp
+	require.NoError(t, qm.Enqueue(context.Background(), catchUp))
+	close(release)
+	select {
+	case pr := <-started:
+		t.Fatalf("commit %s checked again (trigger %d)", pr.SHA, pr.Trigger)
+	case <-time.After(200 * time.Millisecond):
+	}
+}

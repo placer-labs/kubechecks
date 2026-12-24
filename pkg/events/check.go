@@ -619,9 +619,29 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 // report, so the pod may exit while it runs.
 const timeoutReportTimeout = 6 * time.Second
 
-// headReadTimeout bounds reading the PR head before publishing. It comes out
-// of a timed-out check's timeoutReportTimeout, so it stays well under it.
+// headReadTimeout bounds reading the PR head before publishing, and updating
+// the comments of a check the PR has moved past.
 const headReadTimeout = 2 * time.Second
+
+// retirePlaceholders replaces this check's "running" comments once the PR has
+// moved on. The newer check hides comments that exist when it starts, which
+// may be before these were posted, so they are not left saying the check is
+// running. Like a check the queue supersedes, it sets no status: the old
+// commit's status no longer matters.
+func (ce *CheckEvent) retirePlaceholders(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), headReadTimeout)
+	defer cancel()
+	message := vcs.WithReportMarker(ce.ctr.Config.Identifier, fmt.Sprintf(
+		"This check of commit %s was not finished: the pull request has a newer commit, which is checked separately.", ce.pullRequest.SHA))
+	for _, note := range []*msg.Message{ce.vcsNote, ce.aiNote} {
+		if note == nil {
+			continue
+		}
+		if err := ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, note.NoteID, []string{message}); err != nil {
+			ce.logger.Warn().Err(err).Msg("failed to update the comment of a superseded check")
+		}
+	}
+}
 
 // publish writes the results into the check's comment and the AI review
 // comment, and sets the commit status. If the check timed out, it still
@@ -637,12 +657,16 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 		return fmt.Errorf("check stopped before publishing: %w", context.Cause(ctx))
 	}
 	// The queue cancels a check only for commits this replica saw: ask the
-	// VCS again, since a push may have reached another one meanwhile.
-	headCtx, cancelHead := context.WithTimeout(context.WithoutCancel(ctx), headReadTimeout)
-	superseded := ce.isSuperseded(headCtx)
-	cancelHead()
-	if superseded {
-		return nil
+	// VCS again, since a push may have reached another one meanwhile. A check
+	// that timed out skips this: its report has to fit in timeoutReportTimeout.
+	if !timedOut {
+		headCtx, cancelHead := context.WithTimeout(context.WithoutCancel(ctx), headReadTimeout)
+		superseded := ce.isSuperseded(headCtx)
+		cancelHead()
+		if superseded {
+			ce.retirePlaceholders(ctx)
+			return nil
+		}
 	}
 
 	var (

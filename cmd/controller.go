@@ -226,7 +226,7 @@ func init() {
 	boolFlag(flags, "monitor-all-applications", "Monitor all applications in argocd automatically.",
 		newBoolOpts().withDefault(true))
 	boolFlag(flags, "ensure-webhooks", "Ensure that webhooks are created in repositories referenced by argo.")
-	stringSliceFlag(flags, "catchup-repos", "Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off.")
+	stringSliceFlag(flags, "catchup-repos", "Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down, at most half the repo queue per repository. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off. Every replica runs it, and it reads the status of this instance's identifier, so give each instance on the same repositories its own identifier.")
 	stringFlag(flags, "repo-refresh-interval", "Interval between static repo refreshes (for schemas and policies).",
 		newStringOpts().withDefault("5m"))
 

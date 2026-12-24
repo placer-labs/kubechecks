@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,9 +46,17 @@ func TestIsSuperseded(t *testing.T) {
 
 // A check whose PR moved on while it ran, for example through a push handled
 // by another replica, posts no results: they would cover the newer check's.
+// Its own comments stop saying it is running, since the newer check may have
+// tidied comments before they were posted.
 func TestPublishSkipsResultsOfSupersededCheck(t *testing.T) {
-	client := vcsmocks.NewMockClient(t) // strict: no comment or status may be posted
+	client := vcsmocks.NewMockClient(t) // strict: no results or status may be posted
 	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("def", nil).Once()
+	// its "running" comments say the check was dropped, with nothing else
+	retired := mock.MatchedBy(func(chunks []string) bool {
+		return len(chunks) == 1 && strings.Contains(chunks[0], "newer commit") && strings.Contains(chunks[0], "abc")
+	})
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 42, retired).Return(nil).Once()
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 43, retired).Return(nil).Once()
 	ce := &CheckEvent{
 		logger:      zerolog.Nop(),
 		pullRequest: vcs.PullRequest{SHA: "abc"},

@@ -415,7 +415,9 @@ func (rq *RepoQueue) offer(request *CheckRequest) (sent, duplicate bool) {
 	pr := request.PullRequest
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	if prev, ok := rq.latest[pr.CheckID]; ok && prev.sha == pr.SHA && sameOpening(prev.trigger, pr.Trigger) {
+	// The catch-up adds nothing for a commit already queued or running, as
+	// when its webhook got here first.
+	if prev, ok := rq.latest[pr.CheckID]; ok && prev.sha == pr.SHA && (sameOpening(prev.trigger, pr.Trigger) || pr.Trigger == vcs.TriggerCatchUp) {
 		return false, true
 	}
 	select {
