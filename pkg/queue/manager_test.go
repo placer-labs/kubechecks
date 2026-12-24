@@ -291,3 +291,25 @@ func TestRejectedRequestDoesNotSwallowLabel(t *testing.T) {
 		t.Fatal("adding the label after the queue was full never checked the commit")
 	}
 }
+
+// A newer commit the full queue turned away doesn't cancel the running check:
+// nothing would check either commit then.
+func TestRejectedCommitDoesNotCancelRunningCheck(t *testing.T) {
+	started := make(chan vcs.PullRequest, 2)
+	causes := make(chan error, 2)
+	qm := NewQueueManager(Config{QueueSize: 1}, blockingCheck(started, causes))
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	<-started
+	fill := prAt("x")
+	fill.PullRequest.CheckID = 2
+	require.NoError(t, qm.Enqueue(context.Background(), fill))
+	require.Error(t, qm.Enqueue(context.Background(), prAt("two")), "queue full")
+
+	select {
+	case err := <-causes:
+		t.Fatalf("running check was cancelled: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+}

@@ -187,22 +187,13 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 
 	// Hold the read lock while sending, so Shutdown (which takes the write
 	// lock to set closing) can't close the queue between the check and the
-	// send. The send doesn't block. Supersede only once the request is
-	// accepted: during shutdown it would cancel a running check for a
-	// commit that will then not be checked either.
+	// send. The send doesn't block. offer supersedes only once the request
+	// is queued: during shutdown, or with the queue full, it would cancel a
+	// running check for a commit that will then not be checked either.
 	qm.mu.RLock()
 	sent, duplicate, closing := false, false, qm.closing
 	if !closing {
-		var undo func()
-		if undo, duplicate = queue.supersede(params.PullRequest); !duplicate {
-			select {
-			case queue.queue <- request:
-				sent = true
-			default:
-				// Not queued, so it must not stand in for a later request.
-				undo()
-			}
-		}
+		sent, duplicate = queue.offer(request)
 	}
 	qm.mu.RUnlock()
 
@@ -399,38 +390,35 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 		Msg("worker completed request")
 }
 
-// supersede records pr.SHA as the commit to check for this PR and cancels a
-// running check for an older commit. undo restores the previous record, for a
-// request that could not be queued.
+// offer queues request, recording its commit as the one to check for the PR
+// and cancelling a running check for an older commit. It does neither when
+// the queue is full.
 //
-// It reports a duplicate, changing nothing, when pr is the same commit as a
-// request already queued or running and the two are an opened and a labeled
-// event (or two labeled ones): a PR opened with the filter label on gets both
-// events, in either order.
-func (rq *RepoQueue) supersede(pr vcs.PullRequest) (undo func(), duplicate bool) {
+// It reports a duplicate, changing nothing, when request is for the same
+// commit as one already queued or running and the two are an opened and a
+// labeled event (or two labeled ones): a PR opened with the filter label on
+// gets both events, in either order.
+//
+// The send doesn't block, so it happens under rq.mu: a worker can't begin the
+// request before its commit is recorded, and a duplicate can't be judged
+// against a request that then fails to queue.
+func (rq *RepoQueue) offer(request *CheckRequest) (sent, duplicate bool) {
+	pr := request.PullRequest
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	prev, hadPrev := rq.latest[pr.CheckID]
-	if hadPrev && prev.sha == pr.SHA && sameOpening(prev.trigger, pr.Trigger) {
-		return nil, true
+	if prev, ok := rq.latest[pr.CheckID]; ok && prev.sha == pr.SHA && sameOpening(prev.trigger, pr.Trigger) {
+		return false, true
 	}
-	next := latestCommit{sha: pr.SHA, trigger: pr.Trigger}
-	rq.latest[pr.CheckID] = next
+	select {
+	case rq.queue <- request:
+	default:
+		return false, false
+	}
+	rq.latest[pr.CheckID] = latestCommit{sha: pr.SHA, trigger: pr.Trigger}
 	if r, ok := rq.running[pr.CheckID]; ok && r.sha != pr.SHA {
 		r.cancel(pkg.ErrCheckSuperseded)
 	}
-	return func() {
-		rq.mu.Lock()
-		defer rq.mu.Unlock()
-		if rq.latest[pr.CheckID] != next {
-			return
-		}
-		if hadPrev {
-			rq.latest[pr.CheckID] = prev
-		} else {
-			delete(rq.latest, pr.CheckID)
-		}
-	}, false
+	return true, false
 }
 
 // sameOpening reports whether two triggers for the same commit are the
