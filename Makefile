@@ -14,6 +14,8 @@
 GOLANG_VERSION := $(shell grep '^golang ' .tool-versions | awk '{print $$2}')
 GOLANGCI_LINT_VERSION := $(shell grep '^golangci-lint ' .tool-versions | awk '{print $$2}')
 HELM_VERSION := $(shell grep '^helm ' .tool-versions | awk '{print $$2}')
+# Alpine isn't a .tool-versions tool. This is the one place it is set; it is
+# passed to the image builds below and to the e2e images.
 ALPINE_VERSION := 3.24
 
 # ============================================================================
@@ -180,11 +182,13 @@ E2E_CLUSTER ?= kubechecks-e2e
 
 .PHONY: e2e e2e-up e2e-test e2e-logs e2e-down
 
+E2E_ENV = E2E_CLUSTER=$(E2E_CLUSTER) GOLANG_VERSION=$(GOLANG_VERSION) ALPINE_VERSION=$(ALPINE_VERSION)
+
 e2e: ## Run the e2e suite on a kind cluster (E2E_KEEP_CLUSTER=1 keeps the cluster)
-	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/run.sh
+	@$(E2E_ENV) e2e/scripts/run.sh
 
 e2e-up: ## Create/update the e2e kind cluster without running the tests (E2E_SKIP_BUILD=1 reuses images)
-	@E2E_CLUSTER=$(E2E_CLUSTER) e2e/scripts/setup.sh
+	@$(E2E_ENV) e2e/scripts/setup.sh
 
 e2e-test: ## Run the e2e tests against a cluster from e2e-up
 	go test -tags e2e -count=1 -timeout 20m -v ./e2e/...
