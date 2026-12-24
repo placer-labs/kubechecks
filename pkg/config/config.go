@@ -70,10 +70,16 @@ type ServerConfig struct {
 	EnsureWebhooks bool `mapstructure:"ensure-webhooks"`
 	// CatchupRepos are the repositories whose open PRs/MRs are checked at
 	// startup when their head commit has no result. Empty turns it off.
-	CatchupRepos   []string `mapstructure:"catchup-repos"`
-	WebhookSecret  string   `mapstructure:"webhook-secret"`
-	WebhookUrlBase string   `mapstructure:"webhook-url-base"`
-	UrlPrefix      string   `mapstructure:"webhook-url-prefix"`
+	CatchupRepos []string `mapstructure:"catchup-repos"`
+	// LeaderElection limits webhook registration and the catch-up to the
+	// replica holding a Lease named LeaderElectionLeaseName in
+	// LeaderElectionNamespace (the pod's own namespace when empty).
+	LeaderElection          bool   `mapstructure:"leader-election"`
+	LeaderElectionLeaseName string `mapstructure:"leader-election-lease-name"`
+	LeaderElectionNamespace string `mapstructure:"leader-election-namespace"`
+	WebhookSecret           string `mapstructure:"webhook-secret"`
+	WebhookUrlBase          string `mapstructure:"webhook-url-base"`
+	UrlPrefix               string `mapstructure:"webhook-url-prefix"`
 
 	// checks
 	// -- diff

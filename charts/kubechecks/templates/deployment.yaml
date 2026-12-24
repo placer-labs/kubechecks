@@ -86,6 +86,12 @@ spec:
             - name: KUBECHECKS_ENABLE_PPROF
               value: "true"
             {{- end }}
+            {{- if .Values.leaderElection.enabled }}
+            - name: KUBECHECKS_LEADER_ELECTION
+              value: "true"
+            - name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+              value: {{ include "kubechecks.fullname" . | quote }}
+            {{- end }}
             {{- if .Values.deployment.tmpVolume.enabled }}
             - name: XDG_CACHE_HOME
               value: /tmp/.cache
