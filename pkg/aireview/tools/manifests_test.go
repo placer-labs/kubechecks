@@ -210,7 +210,11 @@ func TestExtractKindFromDiffHeader(t *testing.T) {
 func TestContainsSecret(t *testing.T) {
 	assert.True(t, ContainsSecret("kind: Secret\ndata: {}"))
 	assert.True(t, ContainsSecret("kind: ConfigMap\n---\nkind: Secret\n"))
-	assert.False(t, ContainsSecret("kind: ConfigMap\ndata:\n  kind: Secret\n"))
+	assert.True(t, ContainsSecret("kind: ConfigMap\n--- # db creds\nkind: Secret\nstringData:\n  password: hunter2\n"))
+	assert.True(t, ContainsSecret("kind: Secret\nmetadata:\n  name: {{ .Release.Name }}\n"))
+	assert.True(t, ContainsSecret("kind: List\nitems:\n- kind: Secret\n  data: {}\n"))
+	assert.True(t, ContainsSecret("kind: \"Secret\" # quoted\n"))
+	assert.False(t, ContainsSecret("kind: SecretProviderClass\n"))
+	assert.False(t, ContainsSecret("kind: ConfigMap\ndata:\n  note: kind: Secret\n"))
 	assert.False(t, ContainsSecret("replicas: 3"))
-	assert.False(t, ContainsSecret("not: [yaml"))
 }

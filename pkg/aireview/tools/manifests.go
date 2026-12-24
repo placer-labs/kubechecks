@@ -160,16 +160,13 @@ func AppInfoTool(appName, namespace, cluster, project string, sourceInfo string)
 	)
 }
 
-var yamlDocSeparator = regexp.MustCompile(`(?m)^---\s*$`)
+// secretKind matches a "kind: Secret" line at any indent, so it also finds
+// Secrets in a List, in a Helm template that doesn't parse as YAML, and after
+// a "--- # comment" separator.
+var secretKind = regexp.MustCompile(`(?m)^[\s-]*kind:\s*["']?Secret["']?\s*(#.*)?$`)
 
-// ContainsSecret reports whether a YAML file defines a Secret in any of its
-// documents. Files that aren't YAML don't.
+// ContainsSecret reports whether a file may define a Secret. It errs on the
+// side of yes: a file is only left out of the prompt, never changed.
 func ContainsSecret(content string) bool {
-	for _, doc := range yamlDocSeparator.Split(content, -1) {
-		var meta typeMeta
-		if yaml.Unmarshal([]byte(doc), &meta) == nil && meta.Kind == "Secret" {
-			return true
-		}
-	}
-	return false
+	return secretKind.MatchString(content)
 }
