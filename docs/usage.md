@@ -140,7 +140,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_ARGOCD_SERVER_SIDE_DIFF`|Ask the ArgoCD API to compute diffs with a server-side apply dry run, so fields set by defaulting or mutating webhooks stop showing as changes.|`false`|
 |`KUBECHECKS_ARGOCD_SERVER_SIDE_DIFF_CONCURRENCY`|Maximum concurrent server-side diff batches per application.|`4`|
 |`KUBECHECKS_ARGOCD_SERVER_SIDE_DIFF_MAX_BATCH_KB`|Maximum server-side diff request batch size in KB.|`250`|
-|`KUBECHECKS_CATCHUP_REPOS`|Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off.|`[]`|
+|`KUBECHECKS_CATCHUP_REPOS`|Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down, at most half the repo queue per repository. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off. Every replica runs it, and it reads the status of this instance's identifier, so give each instance on the same repositories its own identifier.|`[]`|
 |`KUBECHECKS_CHART_CACHE_DIR`|Directory for caching downloaded Helm charts for AI review.|`/tmp/kubechecks/charts`|
 |`KUBECHECKS_CHECK_TIMEOUT`|Maximum time a single PR check may run before it is cancelled. 0 disables the limit.|`15m0s`|
 |`KUBECHECKS_ENABLE_AI_DIFF_SUMMARY`|Enable AI-powered diff summary. Requires openai-api-token or anthropic-api-key.|`false`|

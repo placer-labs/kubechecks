@@ -44,7 +44,51 @@ type CheckRequest struct {
 	AIReviewChecker AIReviewChecker
 	Timestamp       time.Time
 
+	// queuedStatusDone is closed once the queued status call has returned,
+	// so no later status can be overtaken by it.
+	queuedStatusDone   chan struct{}
+	queuedStatusCtx    context.Context
+	cancelQueuedStatus context.CancelFunc
+
 	pickedUp bool // set under RepoQueue.mu once the worker begins or skips it
+}
+
+// queuedStatusTimeout bounds the queued status call made at enqueue time.
+const queuedStatusTimeout = 20 * time.Second
+
+// skippedStatusTimeout bounds the status of a queued request the PR moved past.
+const skippedStatusTimeout = 10 * time.Second
+
+func newCheckRequest(params EnqueueParams) *CheckRequest {
+	ctx, cancel := context.WithTimeout(context.Background(), queuedStatusTimeout)
+	return &CheckRequest{
+		PullRequest:     params.PullRequest,
+		Container:       params.Container,
+		Processors:      params.Processors,
+		AIReviewChecker: params.AIReviewChecker,
+		Timestamp:       time.Now(),
+
+		queuedStatusDone:   make(chan struct{}),
+		queuedStatusCtx:    ctx,
+		cancelQueuedStatus: cancel,
+	}
+}
+
+// postQueuedStatus marks the commit as queued, so a merge that waits for the
+// status isn't let through while the check waits its turn. It runs once the
+// request is in the queue and closes queuedStatusDone when it returns.
+func postQueuedStatus(request *CheckRequest) {
+	defer close(request.queuedStatusDone)
+	defer request.cancelQueuedStatus()
+	if request.Container.VcsClient == nil {
+		return
+	}
+	if err := request.Container.VcsClient.CommitStatus(request.queuedStatusCtx, request.PullRequest, pkg.StateQueued); err != nil {
+		log.Warn().Err(err).
+			Str("repo", request.PullRequest.CloneURL).
+			Int("check_id", request.PullRequest.CheckID).
+			Msg("failed to set queued commit status")
+	}
 }
 
 // RepoQueue manages a queue of check requests for a single repository
@@ -180,14 +224,7 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 		qm.mu.Unlock()
 	}
 
-	// Create check request
-	request := &CheckRequest{
-		PullRequest:     params.PullRequest,
-		Container:       params.Container,
-		Processors:      params.Processors,
-		AIReviewChecker: params.AIReviewChecker,
-		Timestamp:       time.Now(),
-	}
+	request := newCheckRequest(params)
 
 	// Hold the read lock while sending, so Shutdown (which takes the write
 	// lock to set closing) can't close the queue between the check and the
@@ -200,6 +237,13 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 		sent, duplicate = queue.offer(request)
 	}
 	qm.mu.RUnlock()
+
+	if sent {
+		// Asynchronous, so the webhook returns quickly.
+		go postQueuedStatus(request)
+	} else {
+		request.cancelQueuedStatus()
+	}
 
 	switch {
 	case closing:
@@ -291,8 +335,9 @@ func (rq *RepoQueue) drain() []*CheckRequest {
 	}
 }
 
-// notifyDropped comments once on each PR whose queued requests were dropped
-// by the shutdown, so the author knows to re-trigger the check.
+// notifyDropped gives each commit whose queued requests the shutdown dropped
+// an error status, and comments once on each of their PRs so the author knows
+// to re-trigger the check.
 func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest) {
 	if len(requests) == 0 {
 		return
@@ -310,6 +355,38 @@ func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest
 		Int("unique_prs", len(prMap)).
 		Msg("shutdown initiated, notifying PRs about dropped requests")
 
+	// Every dropped commit was reported as queued; it gets an error status so
+	// none stays queued. Each commit's error status waits for its queued
+	// status calls to return, uncancelled, so a queued write the VCS already
+	// received can't land last. The statuses and the comments get their own
+	// budgets and run side by side, so a slow status call delays nothing else.
+	bySHA := make(map[string][]*CheckRequest, len(requests))
+	for _, request := range requests {
+		bySHA[request.PullRequest.SHA] = append(bySHA[request.PullRequest.SHA], request)
+	}
+	var wg sync.WaitGroup
+	for _, sameSHA := range bySHA {
+		wg.Go(func() {
+			for _, request := range sameSHA {
+				<-request.queuedStatusDone
+			}
+			request := sameSHA[0]
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), droppedNotifyTimeout)
+			defer cancel()
+			if err := request.Container.VcsClient.CommitStatus(ctx, request.PullRequest, pkg.StateError); err != nil {
+				log.Error().Err(err).Caller().
+					Str("repo", request.PullRequest.CloneURL).
+					Int("check_id", request.PullRequest.CheckID).
+					Msg("failed to set the status of a dropped request")
+			}
+		})
+	}
+	wg.Go(func() { rq.postDroppedComments(ctx, prMap) })
+	wg.Wait()
+}
+
+// postDroppedComments asks each PR with a dropped request to re-trigger it.
+func (rq *RepoQueue) postDroppedComments(ctx context.Context, prMap map[int]*CheckRequest) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), droppedNotifyTimeout)
 	defer cancel()
 
@@ -339,6 +416,22 @@ func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest
 	}
 }
 
+// setSkipped gives a queued request the PR moved past a final status, so its
+// commit doesn't stay queued.
+func setSkipped(ctx context.Context, request *CheckRequest) {
+	if request.Container.VcsClient == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), skippedStatusTimeout)
+	defer cancel()
+	if err := request.Container.VcsClient.CommitStatus(ctx, request.PullRequest, pkg.StateSkip); err != nil {
+		log.Warn().Err(err).
+			Str("repo", request.PullRequest.CloneURL).
+			Int("check_id", request.PullRequest.CheckID).
+			Msg("failed to set skipped commit status")
+	}
+}
+
 // processRequest handles a single check request
 func (rq *RepoQueue) processRequest(request *CheckRequest) {
 	start := time.Now()
@@ -351,6 +444,18 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 		Dur("queued_for", time.Since(request.Timestamp)).
 		Msg("worker processing request")
 
+	// Bounded by queuedStatusTimeout. The check sets Running when it starts,
+	// so the queued status must have landed by then.
+	<-request.queuedStatusDone
+	// Shutdown may have begun during that wait: this request was in neither
+	// the queue nor the drained list, so it is dropped here, not started.
+	select {
+	case <-rq.done:
+		rq.notifyDropped(rq.rootCtx, []*CheckRequest{request})
+		return
+	default:
+	}
+
 	ctx, ok := rq.begin(request, rq.headIfBehind(request))
 	if !ok {
 		log.Info().
@@ -358,6 +463,7 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 			Int("check_id", request.PullRequest.CheckID).
 			Str("sha", request.PullRequest.SHA).
 			Msg("skipping check for a commit the PR has moved past")
+		setSkipped(rq.rootCtx, request)
 		return
 	}
 	defer rq.end(request.PullRequest)
