@@ -138,3 +138,58 @@ func TestIsRefNotFound(t *testing.T) {
 		})
 	}
 }
+
+// VCS credentials go only to the configured VCS host, and over plain http
+// only when the VCS itself is configured with http.
+func TestRepoGetAuthOnlyForVcsHost(t *testing.T) {
+	ctx := context.Background()
+	testcases := []struct {
+		name, vcsType, baseURL, cloneURL string
+		want                             bool
+	}{
+		{"github default", "github", "", "https://github.com/org/repo.git", true},
+		{"github default with user", "github", "", "https://kubechecks@github.com/org/repo", true},
+		{"github www and case", "github", "", "https://WWW.GitHub.com/org/repo", true},
+		{"github api base", "github", "https://api.github.com/", "https://github.com/org/repo", true},
+		{"github default port", "github", "", "https://github.com:443/org/repo", true},
+		{"github other host", "github", "", "https://example.com/org/repo", false},
+		{"github lookalike host", "github", "", "https://github.com.example.com/org/repo", false},
+		{"github subdomain", "github", "", "https://gist.github.com/org/repo", false},
+		{"github over http", "github", "", "http://github.com/org/repo", false},
+		{"github ssh", "github", "", "git@github.com:org/repo.git", false},
+		{"local path", "github", "", "/srv/git/repo", false},
+		{"enterprise", "github", "https://ghe.example.com/api/v3/", "https://ghe.example.com/org/repo", true},
+		{"enterprise to github.com", "github", "https://ghe.example.com/api/v3/", "https://github.com/org/repo", false},
+		{"enterprise other port", "github", "https://ghe.example.com/api/v3/", "https://ghe.example.com:8443/org/repo", false},
+		{"enterprise custom port", "github", "https://ghe.example.com:8443/api/v3/", "https://ghe.example.com:8443/org/repo", true},
+		{"http enterprise", "github", "http://ghe.example.com/api/v3/", "http://ghe.example.com/org/repo", true},
+		{"http enterprise over https", "github", "http://ghe.example.com/api/v3/", "https://ghe.example.com/org/repo", true},
+		{"gitlab default", "gitlab", "", "https://gitlab.com/group/sub/repo.git", true},
+		{"gitlab to github", "gitlab", "", "https://github.com/org/repo", false},
+		{"gitlab self-hosted", "gitlab", "https://gitlab.example.com", "https://gitlab.example.com/group/repo", true},
+		{"gitlab self-hosted to gitlab.com", "gitlab", "https://gitlab.example.com", "https://gitlab.com/group/repo", false},
+	}
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, provider := range []bool{false, true} {
+				cfg := config.ServerConfig{VcsType: tc.vcsType, VcsBaseUrl: tc.baseURL, VcsToken: "token"}
+				minted := false
+				if provider {
+					cfg.GitCreds = func(context.Context) (string, string, error) {
+						minted = true
+						return "x-access-token", "token", nil
+					}
+				}
+				auth, err := New(cfg, tc.cloneURL, "").getAuth(ctx)
+				require.NoError(t, err)
+				if tc.want {
+					require.NotNil(t, auth, "provider=%v", provider)
+					assert.Equal(t, "token", auth.Password)
+				} else {
+					assert.Nil(t, auth, "provider=%v", provider)
+					assert.False(t, minted, "credentials were fetched for another host")
+				}
+			}
+		})
+	}
+}

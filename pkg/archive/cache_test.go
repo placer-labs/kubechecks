@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,4 +144,25 @@ func TestCacheDoesNotRetryMissingLink(t *testing.T) {
 	}})
 	require.ErrorIs(t, err, vcs.ErrNoArchiveLink)
 	assert.Equal(t, 1, calls)
+}
+
+// Archives extracted by an earlier process are not tracked by this one, so
+// nothing would expire them: a new cache removes them, and leaves anything
+// else in the directory alone.
+func TestNewCacheRemovesLeftoverArchives(t *testing.T) {
+	dir := t.TempDir()
+	sha1 := strings.Repeat("a", 40)
+	sha256 := strings.Repeat("b", 64)
+	for _, name := range []string{sha1, sha256, "keep", strings.Repeat("z", 40)} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, name, "x"), 0o700))
+	}
+
+	c, err := NewCache(Config{BaseDir: dir})
+	require.NoError(t, err)
+	defer c.Shutdown()
+
+	assert.NoDirExists(t, filepath.Join(dir, sha1))
+	assert.NoDirExists(t, filepath.Join(dir, sha256))
+	assert.DirExists(t, filepath.Join(dir, "keep"))
+	assert.DirExists(t, filepath.Join(dir, strings.Repeat("z", 40)))
 }

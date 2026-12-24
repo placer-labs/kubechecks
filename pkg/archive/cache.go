@@ -2,6 +2,7 @@ package archive
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -63,6 +64,7 @@ func NewCache(cfg Config) (*Cache, error) {
 	if err := os.MkdirAll(cfg.BaseDir, 0o700); err != nil {
 		return nil, errors.Wrapf(err, "failed to create archive cache directory %s", cfg.BaseDir)
 	}
+	cache.removeLeftovers()
 
 	log.Info().
 		Str("dir", cfg.BaseDir).
@@ -76,6 +78,35 @@ func NewCache(cfg Config) (*Cache, error) {
 	go cache.startMetricsUpdateRoutine()
 
 	return cache, nil
+}
+
+// removeLeftovers deletes archives an earlier process extracted: this one
+// does not track them, so they would never expire. Only directories named
+// like a commit hash are touched, since the directory is configurable.
+func (c *Cache) removeLeftovers() {
+	entries, err := os.ReadDir(c.baseDir)
+	if err != nil {
+		log.Warn().Err(err).Str("dir", c.baseDir).Msg("failed to list the archive cache directory")
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !isCommitHash(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(c.baseDir, entry.Name())
+		if err := os.RemoveAll(path); err != nil {
+			log.Warn().Err(err).Str("dir", path).Msg("failed to remove an archive left by an earlier run")
+		}
+	}
+}
+
+// isCommitHash reports whether name is a full SHA-1 or SHA-256 commit hash.
+func isCommitHash(name string) bool {
+	if len(name) != 40 && len(name) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(name)
+	return err == nil
 }
 
 // GetOrDownload retrieves a cached archive or downloads it if not present.
