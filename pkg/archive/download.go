@@ -137,7 +137,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		if !strings.EqualFold(next.URL.Host, via[0].URL.Host) {
+		if !sameOrigin(via[0].URL, next.URL) {
 			for key := range authHeaders {
 				next.Header.Del(key)
 			}
@@ -205,6 +205,23 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 		Msg("archive downloaded")
 
 	return data, nil
+}
+
+// sameOrigin reports whether a redirect from "from" to "to" keeps the scheme,
+// host and port.
+func sameOrigin(from, to *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "http") {
+			return "80"
+		}
+		return "443"
+	}
+	return strings.EqualFold(from.Scheme, to.Scheme) &&
+		strings.EqualFold(from.Hostname(), to.Hostname()) &&
+		port(from) == port(to)
 }
 
 // extract extracts zip archive to target directory

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -352,4 +353,25 @@ func TestDownloader_RedirectDropsCredentialsAcrossHosts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "secret", sameHostAuth, "credentials dropped on a same-host redirect")
 	assert.Empty(t, leaked, "credentials sent to another host")
+}
+
+func TestSameOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"https://git.example.com/a", "https://git.example.com/b", true},
+		{"https://git.example.com/a", "https://GIT.example.com:443/b", true},
+		{"http://git.example.com/a", "http://git.example.com:80/b", true},
+		{"http://git.example.com/a", "https://git.example.com/b", false},
+		{"https://git.example.com/a", "http://git.example.com/b", false},
+		{"https://git.example.com/a", "https://git.example.com:8443/b", false},
+		{"https://git.example.com/a", "https://storage.example.com/b", false},
+	} {
+		from, err := url.Parse(tc.from)
+		require.NoError(t, err)
+		to, err := url.Parse(tc.to)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, sameOrigin(from, to), "%s -> %s", tc.from, tc.to)
+	}
 }
