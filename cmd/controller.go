@@ -93,9 +93,13 @@ var ControllerCmd = &cobra.Command{
 		if cfg.LeaderElection {
 			lock, err := newLeaseLock(cfg)
 			if err != nil {
-				log.Fatal().Err(err).Msg("failed to set up leader election")
+				// Checks don't need the lease: keep serving, and leave the
+				// leader-only work to a replica that can take it.
+				log.Error().Err(err).Msg("leader election is unavailable: this replica serves webhooks and runs checks, but skips webhook registration and the startup catch-up")
+				srv.SkipStartupTasks()
+			} else {
+				srv.UseLeaderElection(lock)
 			}
-			srv.UseLeaderElection(lock)
 		}
 
 		// Gate /ready on the informer caches being synced. Until the

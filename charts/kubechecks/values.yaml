@@ -52,13 +52,17 @@ rbac:
 # catch-up (KUBECHECKS_CATCHUP_REPOS) on one replica only: the holder of a
 # Lease named after the release, in the release namespace. Adds a Role and
 # RoleBinding for that Lease. Checks run on whichever replica a webhook
-# reaches either way.
+# reaches either way. A replica that restarts while another holds the Lease
+# runs no catch-up: the webhooks it would have missed went to the replicas
+# still up. If the Lease can't be read (RBAC or API access), pods still serve
+# webhooks and run checks, log an error, and skip only the leader-only work.
 leaderElection:
   # Unset (null): on when the Deployment can run more than one pod
   # (replicaCount > 1 or autoscaling) and one of those two tasks is set in
   # configMap.env, secrets.env or deployment.env, unless the pod has no
-  # service account token or KUBECHECKS_LEADER_ELECTION is set there (it is
-  # then yours to manage, Role included). true or false decides. A
+  # service account token or KUBECHECKS_LEADER_ELECTION is set there. Then
+  # leader election is yours to manage: the chart adds no Role or RoleBinding,
+  # so create one that allows get, create and update on your Lease. true or false decides. A
   # KUBECHECKS_LEADER_ELECTION_LEASE_NAME set there is used for the Lease.
   enabled: null
 

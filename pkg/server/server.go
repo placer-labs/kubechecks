@@ -59,6 +59,8 @@ type Server struct {
 	mu    sync.Mutex
 	echo  *echo.Echo
 	admin *http.Server
+	// skipStartupTasks is set when leader election is on but unavailable.
+	skipStartupTasks bool
 	// stopElection leaves the leader election, releasing the lease.
 	stopElection context.CancelFunc
 }
