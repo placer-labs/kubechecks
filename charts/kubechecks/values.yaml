@@ -59,11 +59,14 @@ rbac:
 leaderElection:
   # Unset (null): on when the Deployment can run more than one pod
   # (replicaCount > 1 or autoscaling) and one of those two tasks is set in
-  # configMap.env, secrets.env or deployment.env, unless the pod has no
-  # service account token or KUBECHECKS_LEADER_ELECTION is set there. Then
-  # leader election is yours to manage: the chart adds no Role or RoleBinding,
-  # so create one that allows get, create and update on your Lease. true or false decides. A
-  # KUBECHECKS_LEADER_ELECTION_LEASE_NAME set there is used for the Lease.
+  # configMap.env, secrets.env or deployment.env. The chart can't see values
+  # that come from deployment.envFrom (an existing ConfigMap or Secret): set
+  # enabled explicitly then. Unset also stays off when the pod has no service
+  # account token, or when KUBECHECKS_LEADER_ELECTION is set in those values:
+  # leader election is then yours to manage, and the chart adds no Role or
+  # RoleBinding, so create one that allows get, create and update on your
+  # Lease. true or false decides. A KUBECHECKS_LEADER_ELECTION_LEASE_NAME set
+  # in those values is used for the Lease.
   enabled: null
 
 configMap:
