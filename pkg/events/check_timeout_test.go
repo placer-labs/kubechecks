@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -77,4 +78,25 @@ func TestShutdownSettlesAIPlaceholder(t *testing.T) {
 		aiNote:      &msg.Message{NoteID: 43},
 	}
 	assert.ErrorIs(t, ce.settle(cancelledBy(pkg.ErrShuttingDown), context.Canceled), context.Canceled)
+}
+
+// With announce-no-changes off, a check that timed out keeps its comment:
+// the timeout note is news even when nothing else is.
+func TestPostReportKeepsTimedOutComment(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().MaxCommentLength().Return(65000)
+	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 42, mock.MatchedBy(func(chunks []string) bool {
+		return len(chunks) == 1 && strings.Contains(chunks[0], "timed out")
+	})).Return(nil).Once()
+
+	note := msg.NewMessage("repo", 1, 42, client)
+	note.AddNewApp(context.Background(), "app")
+	note.AddToAppMessage(context.Background(), "app", msg.Result{NoChangesDetected: true})
+	ce := &CheckEvent{
+		logger:  zerolog.Nop(),
+		vcsNote: note,
+		ctr:     container.Container{VcsClient: client, Config: config.ServerConfig{AnnounceNoChanges: false}},
+	}
+	require.NoError(t, ce.postReport(context.Background(), context.Background(), time.Now(), fmt.Sprintf(timedOutNote, "kubechecks again")))
 }
