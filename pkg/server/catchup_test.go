@@ -27,11 +27,13 @@ func testCatchUp(client vcs.Client, repos ...string) (*catchUp, *[]int) {
 		accept:  func(vcs.PullRequest) bool { return true },
 		enqueue: func(_ context.Context, pr vcs.PullRequest) error { queued = append(queued, pr.CheckID); return nil },
 		now:     time.Now,
+
+		pendingWait: time.Millisecond,
 	}, &queued
 }
 
 // Only open pull requests whose head has no result are checked: no status,
-// or a pending one left by a check that is gone.
+// or a pending one that stays unchanged, so no check is behind it.
 func TestCatchUpQueuesPullRequestsWithoutResult(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	prs := []vcs.PullRequest{{CheckID: 1}, {CheckID: 2}, {CheckID: 3}, {CheckID: 4}, {CheckID: 5}}
@@ -127,4 +129,21 @@ func TestCatchUpOffWithoutRepos(t *testing.T) {
 	c.ready = func() error { t.Fatal("waited for apps with no repos configured"); return nil }
 	c.run(context.Background())
 	require.Empty(t, c.repos)
+}
+
+// A pending status that turns final while the catch-up waits belongs to a
+// check on a pod that was shutting down: it is not checked again.
+func TestCatchUpSkipsPendingThatSettles(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").Return([]vcs.PullRequest{{CheckID: 1}, {CheckID: 2}}, nil).Once()
+	pending := vcs.CheckStatus{Found: true, Pending: true}
+	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(pending, nil).Twice()
+	client.On("GetCommitStatus", mock.Anything, mock.MatchedBy(func(pr vcs.PullRequest) bool { return pr.CheckID == 1 })).
+		Return(vcs.CheckStatus{Found: true}, nil).Once()
+	client.On("GetCommitStatus", mock.Anything, mock.MatchedBy(func(pr vcs.PullRequest) bool { return pr.CheckID == 2 })).
+		Return(pending, nil).Once()
+
+	c, queued := testCatchUp(client, "owner/repo")
+	c.run(context.Background())
+	assert.Equal(t, []int{2}, *queued)
 }

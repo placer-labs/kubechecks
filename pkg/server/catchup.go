@@ -20,8 +20,11 @@ type catchUp struct {
 	client vcs.Client
 	repos  []string
 	// pendingStaleAfter is how old a pending status must be before its check
-	// counts as lost; 0 counts every pending status as lost.
+	// can count as lost; 0 means any age.
 	pendingStaleAfter time.Duration
+	// pendingWait is how long a pending status must stay unchanged before
+	// its check counts as lost.
+	pendingWait time.Duration
 	// ready reports whether the app caches are loaded; until then a check
 	// would match no apps.
 	ready   func() error
@@ -47,11 +50,17 @@ func catchUpRepos(repos []string) []string {
 
 // newCatchUp wires the catch-up to the server's queue and gates.
 func (s *Server) newCatchUp(pendingStaleAfter time.Duration) *catchUp {
+	// a pod shutting down sets its checks' final status within this
+	wait := s.ctr.Config.ShutdownTimeout
+	if wait <= 0 {
+		wait = time.Minute
+	}
 	hooks := NewVCSHookHandler(s.ctr, s.processors, s.aiReviewChecker, s.queueManager)
 	return &catchUp{
 		client:            s.ctr.VcsClient,
 		repos:             catchUpRepos(s.ctr.Config.CatchupRepos),
 		pendingStaleAfter: pendingStaleAfter,
+		pendingWait:       wait,
 		ready:             s.appsLoaded,
 		accept:            hooks.passesLabelFilter,
 		enqueue: func(ctx context.Context, pr vcs.PullRequest) error {
@@ -95,22 +104,37 @@ func (c *catchUp) run(ctx context.Context) {
 		}
 	}
 	log.Info().Strs("repos", c.repos).Msg("checking open pull requests missed while kubechecks was down")
+	var pending []pendingCheck
 	for _, repo := range c.repos {
-		if err := c.repo(ctx, repo); err != nil {
+		p, err := c.repo(ctx, repo)
+		if err != nil {
 			if errors.Is(err, queue.ErrShuttingDown) || ctx.Err() != nil {
 				return
 			}
 			log.Error().Err(err).Str("repo", repo).Msg("failed to catch up on open pull requests")
 		}
+		pending = append(pending, p...)
+	}
+	if err := c.recheckPending(ctx, pending); err != nil && !errors.Is(err, queue.ErrShuttingDown) && ctx.Err() == nil {
+		log.Error().Err(err).Msg("failed to catch up on pending checks")
 	}
 }
 
-func (c *catchUp) repo(ctx context.Context, repo string) error {
+// pendingCheck is a pull request whose head has a pending status.
+type pendingCheck struct {
+	pr     vcs.PullRequest
+	status vcs.CheckStatus
+}
+
+// repo queues the open pull requests of repo whose head has no status, and
+// returns those whose pending status may be left by a lost check.
+func (c *catchUp) repo(ctx context.Context, repo string) ([]pendingCheck, error) {
 	prs, err := c.client.ListOpenPullRequests(ctx, repo)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	queued := 0
+	var pending []pendingCheck
 	for _, pr := range prs {
 		if !c.accept(pr) {
 			continue
@@ -120,31 +144,61 @@ func (c *catchUp) repo(ctx context.Context, repo string) error {
 			log.Warn().Err(err).Str("repo", repo).Int("check_id", pr.CheckID).Msg("failed to read the commit status, skipping")
 			continue
 		}
-		if !c.needsCheck(status) {
-			continue
+		switch {
+		case !status.Found:
+			if err := c.enqueueWithRetry(ctx, pr); err != nil {
+				return pending, err
+			}
+			queued++
+		case c.mayBeLost(status):
+			pending = append(pending, pendingCheck{pr, status})
 		}
-		if err := c.enqueueWithRetry(ctx, pr); err != nil {
-			return err
-		}
-		queued++
 	}
-	log.Info().Str("repo", repo).Int("open", len(prs)).Int("queued", queued).Msg("caught up on open pull requests")
-	return nil
+	log.Info().Str("repo", repo).Int("open", len(prs)).Int("queued", queued).Int("pending", len(pending)).Msg("caught up on open pull requests")
+	return pending, nil
 }
 
-// needsCheck reports whether a commit lacks a result: it has no status, or a
-// pending one left by a check that is no longer running.
-func (c *catchUp) needsCheck(status vcs.CheckStatus) bool {
+// mayBeLost reports whether a status is pending and old enough to be left by
+// a check that is no longer running.
+func (c *catchUp) mayBeLost(status vcs.CheckStatus) bool {
 	switch {
-	case !status.Found:
-		return true
-	case !status.Pending:
+	case !status.Pending, c.pendingStaleAfter < 0:
 		return false
-	case c.pendingStaleAfter <= 0:
+	case c.pendingStaleAfter == 0:
 		return true
 	default:
 		return c.now().Sub(status.UpdatedAt) >= c.pendingStaleAfter
 	}
+}
+
+// recheckPending queues the checks whose status is still pending, unchanged,
+// after pendingWait. A pending status may belong to a check on a pod that is
+// shutting down, as in a rolling update, where the new pod starts first; that
+// pod sets a final status within its shutdown timeout.
+func (c *catchUp) recheckPending(ctx context.Context, pending []pendingCheck) error {
+	if len(pending) == 0 {
+		return nil
+	}
+	log.Info().Int("pending", len(pending)).Dur("wait", c.pendingWait).Msg("waiting before checking pull requests left pending")
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(c.pendingWait):
+	}
+	for _, p := range pending {
+		status, err := c.client.GetCommitStatus(ctx, p.pr)
+		if err != nil {
+			log.Warn().Err(err).Int("check_id", p.pr.CheckID).Msg("failed to read the commit status, skipping")
+			continue
+		}
+		if status != p.status {
+			continue // a final status, or a new check, arrived meanwhile
+		}
+		if err := c.enqueueWithRetry(ctx, p.pr); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // enqueueWithRetry queues the check, waiting for room while the repository's
