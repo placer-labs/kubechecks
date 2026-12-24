@@ -573,6 +573,81 @@ func TestDroppedRequestGetsErrorStatus(t *testing.T) {
 	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, rec.of("one"))
 }
 
+// A dropped request's error status waits for its queued status call without
+// cancelling it, since a cancelled write the VCS already received could still
+// land after the error. A slow status call doesn't hold up the comment.
+func TestDroppedRequestWaitsForTheQueuedStatusCall(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var got []pkg.CommitState
+	var queuedCtxErr error
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ vcs.PullRequest, s pkg.CommitState) error {
+			if s == pkg.StateQueued {
+				<-release
+				mu.Lock()
+				queuedCtxErr = ctx.Err()
+				mu.Unlock()
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, s)
+			return nil
+		})
+	commented := make(chan struct{})
+	client.EXPECT().PostMessage(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, vcs.PullRequest, string) (*msg.Message, error) {
+			close(commented)
+			return &msg.Message{}, nil
+		})
+
+	rq := &RepoQueue{repoURL: "r"}
+	request := newCheckRequest(prWithClient(client, "one"))
+	go postQueuedStatus(request)
+	dropped := make(chan struct{})
+	go func() {
+		rq.notifyDropped(context.Background(), []*CheckRequest{request})
+		close(dropped)
+	}()
+
+	select {
+	case <-commented:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the comment waited for the status call")
+	}
+	close(release)
+	<-dropped
+	mu.Lock()
+	defer mu.Unlock()
+	require.NoError(t, queuedCtxErr)
+	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, got)
+}
+
+// A request the worker picked up just before Shutdown, while its queued
+// status call was still running, is dropped rather than started.
+func TestShutdownDuringTheQueuedWaitDropsTheRequest(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	rec := recordStatuses(t, client)
+	client.EXPECT().PostMessage(mock.Anything, mock.Anything, mock.Anything).Return(&msg.Message{}, nil).Once()
+	rq := &RepoQueue{
+		repoURL: "r",
+		rootCtx: context.Background(),
+		done:    make(chan struct{}),
+		running: map[int]runningCheck{},
+		latest:  map[int]latestCommit{},
+		processFunc: func(context.Context, vcs.PullRequest, container.Container, []checks.ProcessorEntry, AIReviewChecker) error {
+			t.Error("a check started after shutdown")
+			return nil
+		},
+	}
+	request := newCheckRequest(prWithClient(client, "one"))
+	close(rq.done)
+	go postQueuedStatus(request)
+	rq.processRequest(request)
+	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, rec.of("one"))
+}
+
 // supersedeIfHead cancels only the run it was started for, only while its
 // request still waits, and not once the queue is shutting down.
 func TestSupersedeIfHeadCancelsOnlyItsRun(t *testing.T) {

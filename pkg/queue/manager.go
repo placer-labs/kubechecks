@@ -91,13 +91,6 @@ func postQueuedStatus(request *CheckRequest) {
 	}
 }
 
-// awaitQueuedStatus stops the queued status call if it is still running and
-// waits for it to return.
-func (request *CheckRequest) awaitQueuedStatus() {
-	request.cancelQueuedStatus()
-	<-request.queuedStatusDone
-}
-
 // RepoQueue manages a queue of check requests for a single repository
 type RepoQueue struct {
 	repoURL      string
@@ -342,8 +335,9 @@ func (rq *RepoQueue) drain() []*CheckRequest {
 	}
 }
 
-// notifyDropped comments once on each PR whose queued requests were dropped
-// by the shutdown, so the author knows to re-trigger the check.
+// notifyDropped gives each commit whose queued requests the shutdown dropped
+// an error status, and comments once on each of their PRs so the author knows
+// to re-trigger the check.
 func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest) {
 	if len(requests) == 0 {
 		return
@@ -361,27 +355,40 @@ func (rq *RepoQueue) notifyDropped(ctx context.Context, requests []*CheckRequest
 		Int("unique_prs", len(prMap)).
 		Msg("shutdown initiated, notifying PRs about dropped requests")
 
+	// Every dropped commit was reported as queued; it gets an error status so
+	// none stays queued. Each commit's error status waits for its queued
+	// status calls to return, uncancelled, so a queued write the VCS already
+	// received can't land last. The statuses and the comments get their own
+	// budgets and run side by side, so a slow status call delays nothing else.
+	bySHA := make(map[string][]*CheckRequest, len(requests))
+	for _, request := range requests {
+		bySHA[request.PullRequest.SHA] = append(bySHA[request.PullRequest.SHA], request)
+	}
+	var wg sync.WaitGroup
+	for _, sameSHA := range bySHA {
+		wg.Go(func() {
+			for _, request := range sameSHA {
+				<-request.queuedStatusDone
+			}
+			request := sameSHA[0]
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), droppedNotifyTimeout)
+			defer cancel()
+			if err := request.Container.VcsClient.CommitStatus(ctx, request.PullRequest, pkg.StateError); err != nil {
+				log.Error().Err(err).Caller().
+					Str("repo", request.PullRequest.CloneURL).
+					Int("check_id", request.PullRequest.CheckID).
+					Msg("failed to set the status of a dropped request")
+			}
+		})
+	}
+	wg.Go(func() { rq.postDroppedComments(ctx, prMap) })
+	wg.Wait()
+}
+
+// postDroppedComments asks each PR with a dropped request to re-trigger it.
+func (rq *RepoQueue) postDroppedComments(ctx context.Context, prMap map[int]*CheckRequest) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), droppedNotifyTimeout)
 	defer cancel()
-
-	// Every dropped commit was reported as queued; it gets an error status so
-	// none stays queued. The statuses go before the comments, since a stuck
-	// status is what blocks merges, and only once the queued status call has
-	// returned, so it can't land last.
-	finalized := make(map[string]bool, len(requests))
-	for _, request := range requests {
-		request.awaitQueuedStatus()
-		if finalized[request.PullRequest.SHA] || ctx.Err() != nil {
-			continue
-		}
-		finalized[request.PullRequest.SHA] = true
-		if err := request.Container.VcsClient.CommitStatus(ctx, request.PullRequest, pkg.StateError); err != nil {
-			log.Error().Err(err).Caller().
-				Str("repo", request.PullRequest.CloneURL).
-				Int("check_id", request.PullRequest.CheckID).
-				Msg("failed to set the status of a dropped request")
-		}
-	}
 
 	for _, request := range prMap {
 		if ctx.Err() != nil {
@@ -440,6 +447,14 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 	// Bounded by queuedStatusTimeout. The check sets Running when it starts,
 	// so the queued status must have landed by then.
 	<-request.queuedStatusDone
+	// Shutdown may have begun during that wait: this request was in neither
+	// the queue nor the drained list, so it is dropped here, not started.
+	select {
+	case <-rq.done:
+		rq.notifyDropped(rq.rootCtx, []*CheckRequest{request})
+		return
+	default:
+	}
 
 	ctx, ok := rq.begin(request, rq.headIfBehind(request))
 	if !ok {
