@@ -48,16 +48,26 @@ rbac:
   # keep those secrets elsewhere.
   clusterWideSecrets: false
 
-# With more than one replica, run webhook registration and the startup
+# Run webhook registration (KUBECHECKS_ENSURE_WEBHOOKS) and the startup
 # catch-up (KUBECHECKS_CATCHUP_REPOS) on one replica only: the holder of a
-# Lease in the release namespace. Adds a Role and RoleBinding for Leases.
-# Checks run on whichever replica a webhook reaches either way. A replica
-# that restarts while another holds the Lease runs no catch-up: the webhooks
-# it would have missed went to the replicas still up. If the Lease can't be
-# read (RBAC or API access), pods still serve webhooks and run checks, log an
-# error, and skip only the leader-only work.
+# Lease named after the release, in the release namespace. Adds a Role and
+# RoleBinding for that Lease. Checks run on whichever replica a webhook
+# reaches either way. A replica that restarts while another holds the Lease
+# runs no catch-up: the webhooks it would have missed went to the replicas
+# still up. If the Lease can't be read (RBAC or API access), pods still serve
+# webhooks and run checks, log an error, and skip only the leader-only work.
 leaderElection:
-  enabled: false
+  # Unset (null): on when the Deployment can run more than one pod
+  # (replicaCount > 1 or autoscaling) and one of those two tasks is set in
+  # configMap.env, secrets.env or deployment.env. The chart can't see values
+  # that come from deployment.envFrom (an existing ConfigMap or Secret): set
+  # enabled explicitly then. Unset also stays off when the pod has no service
+  # account token, or when KUBECHECKS_LEADER_ELECTION is set in those values:
+  # leader election is then yours to manage, and the chart adds no Role or
+  # RoleBinding, so create one that allows get, create and update on your
+  # Lease. true or false decides. A KUBECHECKS_LEADER_ELECTION_LEASE_NAME set
+  # in those values is used for the Lease.
+  enabled: null
 
 configMap:
   create: false
@@ -122,6 +132,11 @@ deployment:
   tolerations: []
 
   affinity: {}
+
+  # With more than one replica and neither this nor affinity.podAntiAffinity
+  # set, replicas are spread over nodes when the scheduler can
+  # (whenUnsatisfiable: ScheduleAnyway). Set this to replace that.
+  topologySpreadConstraints: []
 
   # Restricted Pod Security Standard by default. The image runs as the
   # kubechecks user (uid/gid 1000); override all three ids together if you
@@ -259,10 +274,15 @@ ingress:
   #    hosts:
   #    - kubechecks.example.com
 
-# Leave kubechecks at one replica. Each repository's checks run through an
-# in-process queue, one at a time per repo; with several replicas, two pushes
-# to the same PR can land on different pods and race on its comment. Only
-# enable autoscaling if you accept that.
+# More than one replica works, within limits. Each pod has its own queue and
+# caches, and webhooks reach any pod, so:
+# - checks of one repository can run at the same time on different pods;
+# - a check overtaken by a newer push handled on another pod runs to its end,
+#   then reads the PR head again and posts no results
+#   (kubechecks_checks_superseded_at_publish_total counts these);
+# - each pod keeps its own repository and archive caches.
+# With KUBECHECKS_CATCHUP_REPOS or KUBECHECKS_ENSURE_WEBHOOKS set, keep leader
+# election on (see leaderElection). Autoscaling stays off by default.
 autoscaling:
   create: false
   # minReplicas: 1
@@ -270,7 +290,8 @@ autoscaling:
   # targetCPUUtilizationPercentage: 80
   # targetMemoryUtilizationPercentage: 80
 
-# Only useful with more than one replica (see autoscaling above). With one
+# Only useful with more than one replica (replicaCount or autoscaling); there,
+# minAvailable: 1 keeps one pod serving through a node drain. With one
 # replica, maxUnavailable: 1 doesn't protect anything, and minAvailable: 1
 # blocks node drains.
 podDisruptionBudget:

@@ -86,11 +86,16 @@ spec:
             - name: KUBECHECKS_ENABLE_PPROF
               value: "true"
             {{- end }}
-            {{- if .Values.leaderElection.enabled }}
+            {{- if include "kubechecks.leaderElection" . }}
+            {{- /* values the user sets are left to theirs, not listed twice */}}
+            {{- if not (include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION")) }}
             - name: KUBECHECKS_LEADER_ELECTION
               value: "true"
+            {{- end }}
+            {{- if not (include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION_LEASE_NAME")) }}
             - name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
               value: {{ include "kubechecks.fullname" . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.deployment.tmpVolume.enabled }}
             - name: XDG_CACHE_HOME
@@ -153,6 +158,21 @@ spec:
       {{- with .Values.deployment.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.deployment.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- else }}
+      {{- if and (include "kubechecks.multiReplica" .) (not (dig "podAntiAffinity" nil (.Values.deployment.affinity | default dict))) }}
+      # Spread replicas over nodes when the scheduler can, never blocking it.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "kubechecks.selectorLabels" . | nindent 14 }}
+      {{- end }}
       {{- end }}
       {{- with .Values.deployment.tolerations }}
       tolerations:

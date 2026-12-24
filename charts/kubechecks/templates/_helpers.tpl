@@ -83,3 +83,57 @@ carry the variable twice.
   value: {{ printf "%ds" (max 1 (sub $grace 5)) | quote }}
 {{- end }}
 {{- end }}
+
+{{/*
+The value the user gives a kubechecks env var in configMap.env, secrets.env or
+deployment.env, or "" when it is unset. Call with (list $ "NAME").
+*/}}
+{{- define "kubechecks.userEnv" -}}
+{{- $root := index . 0 -}}
+{{- $name := index . 1 -}}
+{{- $value := "" -}}
+{{- with $root.Values.configMap.env }}{{ $value = get . $name | toString }}{{ end -}}
+{{- with $root.Values.secrets.env }}{{ if hasKey . $name }}{{ $value = get . $name | toString }}{{ end }}{{ end -}}
+{{- range $root.Values.deployment.env }}{{ if and (eq .name $name) (hasKey . "value") }}{{ $value = .value | toString }}{{ end }}{{ end -}}
+{{- $value -}}
+{{- end }}
+
+{{/*
+"true" when the Deployment can run more than one pod.
+*/}}
+{{- define "kubechecks.multiReplica" -}}
+{{- if or (gt (int .Values.deployment.replicaCount) 1) .Values.autoscaling.create }}true{{ end -}}
+{{- end }}
+
+{{/*
+"true" when a user value is one the app parses as true (strconv.ParseBool).
+*/}}
+{{- define "kubechecks.truthy" -}}
+{{- if has (lower (toString .)) (list "1" "t" "true") }}true{{ end -}}
+{{- end }}
+
+{{/*
+"true" when the chart sets up leader election: as set in leaderElection.enabled
+or, when that is unset, with more than one replica and a startup task that
+must run once (the catch-up or webhook registration). It stays off when unset
+if the user sets KUBECHECKS_LEADER_ELECTION, who then manages it, or when the
+pod can't use its service account token to reach the API.
+*/}}
+{{- define "kubechecks.leaderElection" -}}
+{{- $set := .Values.leaderElection.enabled -}}
+{{- if kindIs "bool" $set -}}
+{{- if $set }}true{{ end -}}
+{{- else if and (not (include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION"))) (include "kubechecks.multiReplica" .) .Values.serviceAccount.enabled .Values.serviceAccount.automountServiceAccountToken -}}
+{{- $catchup := include "kubechecks.userEnv" (list . "KUBECHECKS_CATCHUP_REPOS") | trim -}}
+{{- $webhooks := include "kubechecks.truthy" (include "kubechecks.userEnv" (list . "KUBECHECKS_ENSURE_WEBHOOKS")) -}}
+{{- if or $catchup $webhooks }}true{{ end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The Lease leader election uses: the user's KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+or the release's full name.
+*/}}
+{{- define "kubechecks.leaseName" -}}
+{{- include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION_LEASE_NAME") | default (include "kubechecks.fullname" .) -}}
+{{- end }}

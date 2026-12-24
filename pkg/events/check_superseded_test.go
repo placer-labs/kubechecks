@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -74,8 +75,10 @@ func TestPublishSkipsResultsOfSupersededCheck(t *testing.T) {
 		vcsNote:     msg.NewMessage("repo", 1, 42, client),
 		aiNote:      &msg.Message{NoteID: 43},
 	}
+	before := testutil.ToFloat64(checksSupersededAtPublish)
 	require.NoError(t, ce.publish(context.Background(), time.Now()))
 	assert.True(t, ce.superseded)
+	assert.InDelta(t, before+1, testutil.ToFloat64(checksSupersededAtPublish), 0, "counted")
 	require.NoError(t, ce.settle(context.Background(), nil), "settle sets no status either")
 }
 
