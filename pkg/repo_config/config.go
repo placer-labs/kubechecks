@@ -21,10 +21,10 @@ type ArgoCdApplicationConfig struct {
 	EnableKubePug     bool     `yaml:"enableKubePug" default:"true"`
 }
 
-func (s *ArgoCdApplicationConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
+func (s *ArgoCdApplicationConfig) UnmarshalYAML(unmarshal func(any) error) error {
 	err := defaults.Set(s)
 	if err != nil {
-		return fmt.Errorf("failed to set defaults for project config: %v", err)
+		return fmt.Errorf("failed to set defaults for project config: %w", err)
 	}
 
 	type plain ArgoCdApplicationConfig
@@ -43,10 +43,10 @@ type ArgocdApplicationSetConfig struct {
 	EnableKubePug     bool     `yaml:"enableKubePug" default:"true"`
 }
 
-func (s *ArgocdApplicationSetConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
+func (s *ArgocdApplicationSetConfig) UnmarshalYAML(unmarshal func(any) error) error {
 	err := defaults.Set(s)
 	if err != nil {
-		return fmt.Errorf("failed to set defaults for project config: %v", err)
+		return fmt.Errorf("failed to set defaults for project config: %w", err)
 	}
 
 	type plain ArgocdApplicationSetConfig

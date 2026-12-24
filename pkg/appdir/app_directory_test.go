@@ -7,15 +7,12 @@ import (
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestPathsAreJoinedProperly(t *testing.T) {
 	rad := NewAppDirectory()
 	app1 := v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "test-app",
-		},
+		Name: "test-app",
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{
 				Path: "/test1/test2",
@@ -177,7 +174,7 @@ func TestDirContainsPath(t *testing.T) {
 func TestFindAppsBasedOnChangeList_RootPath(t *testing.T) {
 	d := NewAppDirectory()
 	app := v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: "example-application-production"},
+		Name: "example-application-production",
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{
 				Path: ".",

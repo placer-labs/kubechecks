@@ -65,7 +65,7 @@ func entry(manager string, op metav1.ManagedFieldsOperationType, fields string) 
 		Operation:  op,
 		APIVersion: "apps/v1",
 		FieldsType: "FieldsV1",
-		FieldsV1:   &metav1.FieldsV1{Raw: []byte(fields)},
+		FieldsV1:   metav1.NewFieldsV1(fields),
 	}
 }
 
@@ -96,7 +96,7 @@ func TestApplyFieldRemovals_SoleApplyOwnerIsRemoved(t *testing.T) {
 	mf := []metav1.ManagedFieldsEntry{
 		entry(argoCDSSAManager, metav1.ManagedFieldsOperationApply, lokiApplied),
 		{Manager: "kube-controller-manager", Operation: metav1.ManagedFieldsOperationUpdate, Subresource: "status",
-			FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:status":{"f:replicas":{}}}`)}},
+			FieldsV1: metav1.NewFieldsV1(`{"f:status":{"f:replicas":{}}}`)},
 	}
 
 	retained, err := applyFieldRemovals(&res, mf, mustObj(t, lokiTarget))

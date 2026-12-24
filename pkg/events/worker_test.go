@@ -84,3 +84,14 @@ hello: world
 		})
 	}
 }
+
+// The trace log names the rendered objects but leaves out their content,
+// which includes Secrets.
+func TestManifestRefsLeaveOutContent(t *testing.T) {
+	refs := manifestRefs([]string{
+		`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"db","namespace":"prod"},"data":{"password":"c2VjcmV0"}}`,
+		`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"reader"}}`,
+		`not json`,
+	})
+	assert.Equal(t, []string{"Secret prod/db", "ClusterRole /reader", "(unparseable manifest)"}, refs)
+}

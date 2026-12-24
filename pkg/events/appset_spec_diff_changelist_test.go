@@ -6,7 +6,6 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // appsetGeneratedApp builds an Application shaped like one an AppSet Git
@@ -15,7 +14,7 @@ import (
 // files via relative paths.
 func appsetGeneratedApp(name, dir string) v1alpha1.Application {
 	return v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{
 				RepoURL:        "https://github.com/example-org/gitops.git",

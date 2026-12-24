@@ -148,8 +148,8 @@ func resolveInCheckout(location, repoDir string) (string, bool) {
 	// otherwise whatever precedes the template, with any partial filename dropped.
 	// Configured values are slash-separated regardless of host, so path, not filepath.
 	dir := location
-	if index := strings.Index(location, "{{"); index >= 0 {
-		dir = path.Dir(location[:index])
+	if before, _, ok := strings.Cut(location, "{{"); ok {
+		dir = path.Dir(before)
 	}
 
 	resolvedDir := filepath.Join(root, filepath.FromSlash(dir))
@@ -247,7 +247,7 @@ func argoCdAppValidate(ctx context.Context, ctr container.Container, appName, ta
 
 	v, err := validator.New(schemaLocations, vOpts)
 	if err != nil {
-		return msg.Result{}, fmt.Errorf("could not create kubeconform validator: %v", err)
+		return msg.Result{}, fmt.Errorf("could not create kubeconform validator: %w", err)
 	}
 	result := v.Validate("-", io.NopCloser(strings.NewReader(strings.Join(appManifests, "\n"))))
 	var invalid, failedValidation, missingSchema bool

@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
 	"github.com/zapier/kubechecks/pkg"
@@ -33,15 +34,15 @@ func TestSettle(t *testing.T) {
 		wantStatus     *pkg.CommitState
 		wantErr        error
 	}{
-		"early exit without error sets a terminal status": {err: nil, wantStatus: pkg.Pointer(pkg.StateSkip)},
-		"error sets an error status":                      {err: boom, wantStatus: pkg.Pointer(pkg.StateError), wantErr: boom},
+		"early exit without error sets a terminal status": {err: nil, wantStatus: new(pkg.StateSkip)},
+		"error sets an error status":                      {err: boom, wantStatus: new(pkg.StateError), wantErr: boom},
 		"error status is set even after cancellation": {
 			ctx: func() context.Context {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 				return ctx
 			}(),
-			err: context.Canceled, wantStatus: pkg.Pointer(pkg.StateError), wantErr: context.Canceled,
+			err: context.Canceled, wantStatus: new(pkg.StateError), wantErr: context.Canceled,
 		},
 		"status already set is left alone": {err: nil, finalStatusSet: true},
 		"superseded before posting":        {err: nil, superseded: true},
@@ -101,7 +102,7 @@ func TestCommitStatusFailureIsRetriedBySettle(t *testing.T) {
 	assert.False(t, ce.finalStatusSet)
 
 	err := ce.settle(ctx, context.Canceled)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, ce.finalStatusSet)
 }
 
@@ -181,7 +182,7 @@ func TestSettleRetriesTheUnsentStatus(t *testing.T) {
 		ctr:         container.Container{VcsClient: client},
 	}
 	ce.CommitStatus(context.Background(), pkg.StateFailure)
-	assert.NoError(t, ce.settle(context.Background(), nil))
+	require.NoError(t, ce.settle(context.Background(), nil))
 	assert.True(t, ce.finalStatusSet)
 	assert.Equal(t, pkg.StateNone, ce.unsentStatus)
 }

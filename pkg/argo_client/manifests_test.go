@@ -148,9 +148,9 @@ func TestSplitRefFromPath(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ref, path, err := splitRefFromPath(tc.input)
 			if tc.err != nil {
-				assert.EqualError(t, err, tc.err.Error())
+				require.EqualError(t, err, tc.err.Error())
 			} else {
-				assert.NoError(t, err)
+				require.NoError(t, err)
 			}
 
 			assert.Equal(t, tc.refName, ref)
@@ -170,7 +170,7 @@ func TestPreprocessSources(t *testing.T) {
 
 		sources, refs := preprocessSources(app, pr)
 		assert.Len(t, sources, 1)
-		assert.Len(t, refs, 0)
+		assert.Empty(t, refs)
 	})
 
 	t.Run("one multisource", func(t *testing.T) {
@@ -183,7 +183,7 @@ func TestPreprocessSources(t *testing.T) {
 
 		sources, refs := preprocessSources(app, pr)
 		assert.Len(t, sources, 1)
-		assert.Len(t, refs, 0)
+		assert.Empty(t, refs)
 	})
 
 	t.Run("one source, one ref, needs targetrev transform", func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestPackageApp(t *testing.T) {
 				},
 			},
 			filesByRepo: map[repoTarget]set[string]{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
 					"app1/Chart.yaml",
 					"app1/values.yaml",
 					"app2/Chart.yaml",
@@ -340,17 +340,17 @@ func TestPackageApp(t *testing.T) {
 			},
 
 			filesByRepo: map[repoTarget]set[string]{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
 					"app1/values.yaml",
 					"app2/values.yaml",
 				),
 
-				repoTarget{"git@github.com:testuser/otherrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/otherrepo.git", "main"}: newSet[string](
 					"base.yaml",
 				),
 			},
 			filesByRepoWithContent: map[repoTarget]map[string]string{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: {
+				{"git@github.com:testuser/testrepo.git", "main"}: {
 					"app1/Chart.yaml": `apiVersion: v2
 name: test-chart
 version: 1.0.0`,
@@ -397,16 +397,16 @@ version: 1.0.0`,
 				},
 			},
 			filesByRepo: map[repoTarget]set[string]{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
 					"app1/values.yaml",
 					"app1/staging.yaml",
 				),
-				repoTarget{"git@github.com:testuser/otherrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/otherrepo.git", "main"}: newSet[string](
 					"base.yaml",
 				),
 			},
 			filesByRepoWithContent: map[repoTarget]map[string]string{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: {
+				{"git@github.com:testuser/testrepo.git", "main"}: {
 					"app1/Chart.yaml": `apiVersion: v2
 name: test-chart
 version: 1.0.0`,
@@ -438,7 +438,7 @@ version: 1.0.0`,
 				},
 			},
 			filesByRepo: map[repoTarget]set[string]{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
 					"app1/resource1.yaml",
 					"app1/crds/crd1.yaml",
 					"base/resource2.yaml",
@@ -447,7 +447,7 @@ version: 1.0.0`,
 				),
 			},
 			filesByRepoWithContent: map[repoTarget]map[string]string{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: {
+				{"git@github.com:testuser/testrepo.git", "main"}: {
 					"app1/kustomization.yaml": `apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -511,7 +511,7 @@ resources:
 				},
 			},
 			filesByRepo: map[repoTarget]set[string]{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
 					"app1/values.yaml",
 					"app1/values-clusterA.yaml",
 					"app1/values-clusterB.yaml",
@@ -522,7 +522,7 @@ resources:
 				),
 			},
 			filesByRepoWithContent: map[repoTarget]map[string]string{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: {
+				{"git@github.com:testuser/testrepo.git", "main"}: {
 					"app1/Chart.yaml": `apiVersion: v2
 name: test-chart
 version: 1.0.0`,
@@ -562,7 +562,7 @@ version: 1.0.0`,
 				},
 			},
 			filesByRepo: map[repoTarget]set[string]{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
+				{"git@github.com:testuser/testrepo.git", "main"}: newSet[string](
 					"app1/values.yaml",
 					"app1/templates/deployment.yaml",
 					"charts/dependency/Chart.yaml",
@@ -571,7 +571,7 @@ version: 1.0.0`,
 				),
 			},
 			filesByRepoWithContent: map[repoTarget]map[string]string{
-				repoTarget{"git@github.com:testuser/testrepo.git", "main"}: {
+				{"git@github.com:testuser/testrepo.git", "main"}: {
 					"app1/Chart.yaml": `---
 apiVersion: v2
 name: test-chart
@@ -791,9 +791,7 @@ func (s set[T]) Minus(other set[T]) set[T] {
 
 func TestParseChartDependencies(t *testing.T) {
 	// Create a temporary directory for test files
-	tempDir, err := os.MkdirTemp("", "chart-test-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	testCases := map[string]struct {
 		chartContent string
@@ -870,7 +868,7 @@ dependencies:
 			require.NoError(t, err)
 
 			// Check dependencies
-			assert.Equal(t, len(tc.expectedDeps), len(deps))
+			assert.Len(t, deps, len(tc.expectedDeps))
 			for i, expected := range tc.expectedDeps {
 				assert.Equal(t, expected.Name, deps[i].Name)
 				assert.Equal(t, expected.Version, deps[i].Version)
@@ -882,18 +880,14 @@ dependencies:
 
 func TestProcessLocalHelmDependency(t *testing.T) {
 	// Create a temporary directory for test files
-	sourceTempDir, err := os.MkdirTemp("", "helm-dep-test-source-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(sourceTempDir)
+	sourceTempDir := t.TempDir()
 
 	// Create a source application directory structure
 	srcAppPath := filepath.Join(sourceTempDir, "src-app")
-	err = os.MkdirAll(srcAppPath, 0755)
+	err := os.MkdirAll(srcAppPath, 0755)
 	require.NoError(t, err)
 
-	destTempDir, err := os.MkdirTemp("", "helm-dep-test-dest-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(destTempDir)
+	destTempDir := t.TempDir()
 	// Create a destination application directory
 	destAppDir := filepath.Join(destTempDir, "dest-app")
 	err = os.MkdirAll(destAppDir, 0755)
@@ -990,7 +984,7 @@ spec:
 			for _, expectedFile := range tc.expectedFiles {
 				filePath := filepath.Join(tc.destAppDir, expectedFile)
 				_, err := os.Stat(filePath)
-				assert.NoError(t, err, "Expected file %s to exist", expectedFile)
+				require.NoError(t, err, "Expected file %s to exist", expectedFile)
 			}
 
 			// Verify the content of the copied files

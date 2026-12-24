@@ -116,9 +116,18 @@ func TestRenderedManifestsTool(t *testing.T) {
 		{
 			name: "truncates large manifests",
 			manifests: []string{
-				strings.Repeat("a", maxManifestBytes+1000),
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: big\ndata:\n  blob: " + strings.Repeat("a", maxManifestBytes+1000),
 			},
 			wantContains: []string{"[truncated"},
+		},
+		{
+			name: "drops manifests whose kind can't be read",
+			manifests: []string{
+				"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web",
+				"kind: Secret\ndata:\n  password: c2VjcmV0\n\tbroken: [",
+			},
+			wantContains: []string{"Deployment"},
+			wantMissing:  []string{"Secret", "c2VjcmV0"},
 		},
 	}
 
@@ -196,4 +205,27 @@ func TestExtractKindFromDiffHeader(t *testing.T) {
 			assert.Equal(t, tt.want, extractKindFromDiffHeader(tt.section))
 		})
 	}
+}
+
+func TestContainsSecret(t *testing.T) {
+	assert.True(t, ContainsSecret("kind: Secret\ndata: {}"))
+	assert.True(t, ContainsSecret("kind: ConfigMap\n---\nkind: Secret\n"))
+	assert.True(t, ContainsSecret("kind: ConfigMap\n--- # db creds\nkind: Secret\nstringData:\n  password: hunter2\n"))
+	assert.True(t, ContainsSecret("kind: Secret\nmetadata:\n  name: {{ .Release.Name }}\n"))
+	assert.True(t, ContainsSecret("kind: List\nitems:\n- kind: Secret\n  data: {}\n"))
+	assert.True(t, ContainsSecret("kind: \"Secret\" # quoted\n"))
+	assert.False(t, ContainsSecret("kind: SecretProviderClass\n"))
+	assert.True(t, ContainsSecret(`{"apiVersion":"v1","kind":"Secret","data":{"password":"cGFzcw=="}}`))
+	assert.True(t, ContainsSecret("{apiVersion: v1, kind: Secret, data: {}}"))
+	assert.False(t, ContainsSecret(`{"kind":"SecretProviderClass"}`))
+	assert.False(t, ContainsSecret("replicas: 3"))
+}
+
+// A Secret value that contains a header-like line doesn't end the Secret's
+// section early.
+func TestFilterDiffHeaderInsideValue(t *testing.T) {
+	diff := "===== /Secret default/db ======\n+  banner: |\n===== prod creds =====\n+  password: hunter2\n===== apps/Deployment default/web ======\n+replicas: 5\n"
+	got := FilterDiff(diff)
+	assert.NotContains(t, got, "hunter2")
+	assert.Contains(t, got, "replicas: 5")
 }

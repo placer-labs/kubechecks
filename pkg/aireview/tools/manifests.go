@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/ghodss/yaml"
@@ -30,7 +31,7 @@ func DiffTool(diff string) aireview.Tool {
 			if diff == "" {
 				return "No changes detected.", nil
 			}
-			filtered := filterDiffSections(diff)
+			filtered := FilterDiff(diff)
 			if filtered == "" {
 				return "No changes detected (CRDs and Secrets excluded).", nil
 			}
@@ -39,23 +40,34 @@ func DiffTool(diff string) aireview.Tool {
 	)
 }
 
-// filterDiffSections removes excluded resource kinds from the unified diff output.
+// FilterDiff removes excluded resource kinds from the unified diff output.
 // Diff sections are delimited by "===== group/kind namespace/name ======" headers.
 // The header format is: "===== {Group}/{Kind} {Namespace}/{Name} ======"
-func filterDiffSections(diff string) string {
-	sections := strings.Split(diff, "===== ")
-	var kept []string
-	for _, section := range sections {
-		if section == "" {
-			continue
-		}
-		if kind := extractKindFromDiffHeader(section); excludedKinds[kind] {
-			continue
-		}
-		kept = append(kept, "===== "+section)
+func FilterDiff(diff string) string {
+	// Split only at header lines: the text "===== " inside a resource's
+	// diff, such as a Secret value, must not start a new section.
+	starts := diffHeader.FindAllStringIndex(diff, -1)
+	if len(starts) == 0 {
+		return diff
 	}
-	return strings.Join(kept, "")
+	var kept strings.Builder
+	kept.WriteString(diff[:starts[0][0]])
+	for i, loc := range starts {
+		end := len(diff)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		section := diff[loc[0]:end]
+		if kind := extractKindFromDiffHeader(strings.TrimPrefix(section, "===== ")); excludedKinds[kind] {
+			continue
+		}
+		kept.WriteString(section)
+	}
+	return kept.String()
 }
+
+// diffHeader matches a diff section header line.
+var diffHeader = regexp.MustCompile(`(?m)^===== .* ======$`)
 
 // extractKindFromDiffHeader parses the Kind from a diff section header.
 // Header format: "{Group}/{Kind} {Namespace}/{Name} ======\n..."
@@ -64,8 +76,8 @@ func filterDiffSections(diff string) string {
 func extractKindFromDiffHeader(section string) string {
 	// Take the first line (the header)
 	header := section
-	if idx := strings.IndexByte(section, '\n'); idx >= 0 {
-		header = section[:idx]
+	if before, _, ok := strings.Cut(section, "\n"); ok {
+		header = before
 	}
 	// Header is "{Group}/{Kind} {Namespace}/{Name} ======"
 	// Split on space to get "{Group}/{Kind}"
@@ -75,8 +87,8 @@ func extractKindFromDiffHeader(section string) string {
 	}
 	groupKind := parts[0]
 	// Split on "/" to get Kind (last segment)
-	if idx := strings.LastIndex(groupKind, "/"); idx >= 0 {
-		return groupKind[idx+1:]
+	if _, kind, ok := strings.CutLast(groupKind, "/"); ok {
+		return kind
 	}
 	return groupKind
 }
@@ -92,7 +104,7 @@ func RenderedManifestsTool(yamlManifests []string) aireview.Tool {
 		"Get the full rendered YAML manifests that will be applied (CRDs and Secrets excluded). Use this when you need more context beyond the diff, such as checking resource requests/limits, probes, or other fields that were not changed but are relevant to the review.",
 		emptyInputSchema,
 		func(ctx context.Context, input json.RawMessage) (string, error) {
-			filtered := filterManifests(yamlManifests)
+			filtered := FilterManifests(yamlManifests)
 			if len(filtered) == 0 {
 				return "No manifests available (CRDs and Secrets excluded).", nil
 			}
@@ -112,8 +124,9 @@ var excludedKinds = map[string]bool{
 	"Secret":                   true,
 }
 
-// filterManifests removes excluded resource kinds from the manifest list.
-func filterManifests(manifests []string) []string {
+// FilterManifests removes excluded resource kinds, and manifests whose kind
+// can't be read, from the manifest list.
+func FilterManifests(manifests []string) []string {
 	var filtered []string
 	for _, m := range manifests {
 		if isExcludedKind(m) {
@@ -125,10 +138,11 @@ func filterManifests(manifests []string) []string {
 }
 
 // isExcludedKind checks if a YAML manifest is a kind that should be excluded from LLM context.
+// A manifest whose kind can't be read is excluded too, since it may be a Secret.
 func isExcludedKind(manifest string) bool {
 	var meta typeMeta
 	if err := yaml.Unmarshal([]byte(manifest), &meta); err != nil {
-		return false
+		return true
 	}
 	return excludedKinds[meta.Kind]
 }
@@ -155,4 +169,16 @@ func AppInfoTool(appName, namespace, cluster, project string, sourceInfo string)
 			return string(b), nil
 		},
 	)
+}
+
+// secretKind matches "kind: Secret" anywhere in a file: at any indent, so it
+// finds Secrets in a List, in a Helm template that doesn't parse as YAML, and
+// after a "--- # comment" separator; and with a quoted key or a trailing
+// comma or brace, so it finds JSON and flow-style manifests.
+var secretKind = regexp.MustCompile(`(?m)["']?\bkind["']?\s*:\s*["']?Secret["']?\s*([,}#]|$)`)
+
+// ContainsSecret reports whether a file may define a Secret. It errs on the
+// side of yes: a file is only left out of the prompt, never changed.
+func ContainsSecret(content string) bool {
+	return secretKind.MatchString(content)
 }

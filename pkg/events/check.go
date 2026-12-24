@@ -76,8 +76,8 @@ type CheckEvent struct {
 
 	aiReviewResults     []aiReviewAppResult
 	aiReviewResultsLock sync.Mutex
-	aiReviewCount       int32 // atomic counter for AI reviews claimed
-	aiReviewSkipped     int32 // atomic counter for AI reviews skipped due to cap
+	aiReviewCount       atomic.Int32 // atomic counter for AI reviews claimed
+	aiReviewSkipped     atomic.Int32 // atomic counter for AI reviews skipped due to cap
 
 	superseded     bool
 	finalStatusSet bool
@@ -760,9 +760,9 @@ func (ce *CheckEvent) effectiveAIReviewMax() int {
 
 // claimAIReviewSlot atomically claims an AI review slot. Returns true if under the cap.
 func (ce *CheckEvent) claimAIReviewSlot() bool {
-	n := int(atomic.AddInt32(&ce.aiReviewCount, 1))
+	n := int(ce.aiReviewCount.Add(1))
 	if n > ce.effectiveAIReviewMax() {
-		atomic.AddInt32(&ce.aiReviewSkipped, 1)
+		ce.aiReviewSkipped.Add(1)
 		return false
 	}
 	return true
@@ -820,7 +820,7 @@ func (ce *CheckEvent) buildAIReviewComment(ctx context.Context) (string, pkg.Com
 	}
 
 	// Append cap notice if any apps were skipped
-	skipped := int(atomic.LoadInt32(&ce.aiReviewSkipped))
+	skipped := int(ce.aiReviewSkipped.Load())
 	if skipped > 0 {
 		totalApps := len(ce.affectedItems.Applications)
 		reviewed := len(ce.aiReviewResults)

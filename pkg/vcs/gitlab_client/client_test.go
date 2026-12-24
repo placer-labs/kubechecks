@@ -15,7 +15,7 @@ import (
 	gitlabMocks "github.com/zapier/kubechecks/mocks/gitlab_client/mocks"
 	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/vcs"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 )
 
 func TestCustomGitURLParsing(t *testing.T) {
@@ -75,7 +75,7 @@ func TestClient_GetHookByUrl(t *testing.T) {
 			name: "normal ok",
 			fields: fields{
 				c: MockGitLabProjects("ListProjectHooks",
-					[]interface{}{
+					[]any{
 						[]*gitlab.ProjectHook{
 							{
 								URL:                 "https://dummywebhooks.local",
@@ -107,7 +107,7 @@ func TestClient_GetHookByUrl(t *testing.T) {
 			name: "gl client err",
 			fields: fields{
 				c: MockGitLabProjects("ListProjectHooks",
-					[]interface{}{
+					[]any{
 						nil,
 						&gitlab.Response{
 							Response: &http.Response{StatusCode: http.StatusInternalServerError},
@@ -145,7 +145,7 @@ func TestClient_GetHookByUrl(t *testing.T) {
 }
 
 // MockGitLabProjects is a generic function to mock Gitlab MergeRequest client methods
-func MockGitLabProjects(methodName string, returns []interface{}) *GLClient {
+func MockGitLabProjects(methodName string, returns []any) *GLClient {
 	mockClient := new(gitlabMocks.MockProjectsServices)
 	mockClient.On(methodName, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(returns...)
 
@@ -177,7 +177,7 @@ func TestClient_CreateHook(t *testing.T) {
 			name: "normal ok",
 			fields: fields{
 				c: MockGitLabProjects("AddProjectHook",
-					[]interface{}{
+					[]any{
 						&gitlab.ProjectHook{
 							URL:                 "https://dummywebhooks.local",
 							MergeRequestsEvents: true,
@@ -202,7 +202,7 @@ func TestClient_CreateHook(t *testing.T) {
 			name: "gitlab error",
 			fields: fields{
 				c: MockGitLabProjects("AddProjectHook",
-					[]interface{}{
+					[]any{
 						nil,
 						&gitlab.Response{Response: &http.Response{StatusCode: http.StatusInternalServerError}},
 						fmt.Errorf("dummy error"),
@@ -287,10 +287,10 @@ func TestClient_VerifyHook(t *testing.T) {
 
 			body, err := c.VerifyHook(req, tt.secret)
 			if tt.wantErr {
-				assert.Error(t, err)
+				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.errMsg)
 			} else {
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				assert.Equal(t, "test body", string(body))
 			}
 		})
@@ -305,7 +305,7 @@ func TestClient_VerifyHook(t *testing.T) {
 func TestClient_checkMRReadiness(t *testing.T) {
 	tests := []struct {
 		name               string
-		projectID          interface{}
+		projectID          any
 		mrIID              int
 		httpStatusCode     int
 		expectedStatus     MRReadinessStatus
@@ -424,7 +424,7 @@ type MockMergeRequestsService struct {
 	mock.Mock
 }
 
-func (m *MockMergeRequestsService) GetMergeRequestDiffVersions(pid interface{}, mergeRequest int64, opt *gitlab.GetMergeRequestDiffVersionsOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.MergeRequestDiffVersion, *gitlab.Response, error) {
+func (m *MockMergeRequestsService) GetMergeRequestDiffVersions(pid any, mergeRequest int64, opt *gitlab.GetMergeRequestDiffVersionsOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.MergeRequestDiffVersion, *gitlab.Response, error) {
 	args := m.Called(pid, mergeRequest, opt, options)
 	if args.Get(0) == nil {
 		return nil, args.Get(1).(*gitlab.Response), args.Error(2)
@@ -432,7 +432,7 @@ func (m *MockMergeRequestsService) GetMergeRequestDiffVersions(pid interface{}, 
 	return args.Get(0).([]*gitlab.MergeRequestDiffVersion), args.Get(1).(*gitlab.Response), args.Error(2)
 }
 
-func (m *MockMergeRequestsService) ListMergeRequestDiffs(pid interface{}, mergeRequest int64, opt *gitlab.ListMergeRequestDiffsOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.MergeRequestDiff, *gitlab.Response, error) {
+func (m *MockMergeRequestsService) ListMergeRequestDiffs(pid any, mergeRequest int64, opt *gitlab.ListMergeRequestDiffsOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.MergeRequestDiff, *gitlab.Response, error) {
 	args := m.Called(pid, mergeRequest, opt, options)
 	if args.Get(0) == nil {
 		return nil, args.Get(1).(*gitlab.Response), args.Error(2)
@@ -440,7 +440,7 @@ func (m *MockMergeRequestsService) ListMergeRequestDiffs(pid interface{}, mergeR
 	return args.Get(0).([]*gitlab.MergeRequestDiff), args.Get(1).(*gitlab.Response), args.Error(2)
 }
 
-func (m *MockMergeRequestsService) UpdateMergeRequest(pid interface{}, mergeRequest int64, opt *gitlab.UpdateMergeRequestOptions, options ...gitlab.RequestOptionFunc) (*gitlab.MergeRequest, *gitlab.Response, error) {
+func (m *MockMergeRequestsService) UpdateMergeRequest(pid any, mergeRequest int64, opt *gitlab.UpdateMergeRequestOptions, options ...gitlab.RequestOptionFunc) (*gitlab.MergeRequest, *gitlab.Response, error) {
 	args := m.Called(pid, mergeRequest, opt, options)
 	if args.Get(0) == nil {
 		return nil, args.Get(1).(*gitlab.Response), args.Error(2)
@@ -448,7 +448,7 @@ func (m *MockMergeRequestsService) UpdateMergeRequest(pid interface{}, mergeRequ
 	return args.Get(0).(*gitlab.MergeRequest), args.Get(1).(*gitlab.Response), args.Error(2)
 }
 
-func (m *MockMergeRequestsService) GetMergeRequest(pid interface{}, mergeRequest int64, opt *gitlab.GetMergeRequestsOptions, options ...gitlab.RequestOptionFunc) (*gitlab.MergeRequest, *gitlab.Response, error) {
+func (m *MockMergeRequestsService) GetMergeRequest(pid any, mergeRequest int64, opt *gitlab.GetMergeRequestsOptions, options ...gitlab.RequestOptionFunc) (*gitlab.MergeRequest, *gitlab.Response, error) {
 	args := m.Called(pid, mergeRequest, opt, options)
 	if args.Get(0) == nil {
 		return nil, args.Get(1).(*gitlab.Response), args.Error(2)
@@ -497,7 +497,7 @@ func TestClient_GetPullRequestFiles(t *testing.T) {
 	}
 
 	files, err := c.GetPullRequestFiles(context.Background(), pr)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Contains(t, files, "new-file.txt")
 	assert.Contains(t, files, "deleted-file.txt")
 	assert.Contains(t, files, "added-file.txt")
@@ -548,7 +548,7 @@ func TestCreateGitlabClient_NoToken(t *testing.T) {
 
 func parseGitlabHook(t *testing.T, c *Client, eventType, body string) (vcs.PullRequest, error) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/hook", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hook", strings.NewReader(body))
 	req.Header.Set("X-Gitlab-Event", eventType)
 	return c.ParseHook(context.Background(), req, []byte(body))
 }
@@ -560,7 +560,7 @@ const forkMergeEvent = `{"object_kind":"merge_request","event_type":"merge_reque
 
 func TestParseHook_ForkMergeRequestTargetsTargetProject(t *testing.T) {
 	_, err := parseGitlabHook(t, &Client{}, "Merge Request Hook", forkMergeEvent)
-	assert.ErrorIs(t, err, vcs.ErrInvalidType, "fork merge requests are ignored unless allowed")
+	require.ErrorIs(t, err, vcs.ErrInvalidType, "fork merge requests are ignored unless allowed")
 
 	pr, err := parseGitlabHook(t, &Client{cfg: config.ServerConfig{AllowForkPullRequests: true}}, "Merge Request Hook", forkMergeEvent)
 	require.NoError(t, err)
@@ -592,7 +592,7 @@ func TestParseHook_ForkMergeRequestCommentIsGated(t *testing.T) {
 	cfg := config.ServerConfig{ReplanCommentMessage: "kubechecks again"}
 
 	_, err := parseGitlabHook(t, &Client{cfg: cfg}, "Note Hook", body)
-	assert.ErrorIs(t, err, vcs.ErrInvalidType)
+	require.ErrorIs(t, err, vcs.ErrInvalidType)
 
 	cfg.AllowForkPullRequests = true
 	pr, err := parseGitlabHook(t, &Client{cfg: cfg}, "Note Hook", body)
@@ -613,14 +613,12 @@ func TestClient_LoadHook_ForkUsesHeadSHA(t *testing.T) {
 
 	mrs := new(MockMergeRequestsService)
 	mrs.On("GetMergeRequest", "upstream/repo", int64(12), mock.Anything, mock.Anything).Return(&gitlab.MergeRequest{
-		BasicMergeRequest: gitlab.BasicMergeRequest{
-			IID:             12,
-			SourceBranch:    "main",
-			TargetBranch:    "main",
-			SourceProjectID: 2,
-			TargetProjectID: 1,
-			SHA:             "forksha",
-		},
+		IID:             12,
+		SourceBranch:    "main",
+		TargetBranch:    "main",
+		SourceProjectID: 2,
+		TargetProjectID: 1,
+		SHA:             "forksha",
 	}, &gitlab.Response{}, nil)
 
 	c := &Client{c: &GLClient{Projects: projects, MergeRequests: mrs}}
@@ -637,7 +635,7 @@ func TestClient_LoadHook_ForkUsesHeadSHA(t *testing.T) {
 func TestVerifyHookCapsBodySize(t *testing.T) {
 	c := &Client{}
 	body := io.LimitReader(zeroReader{}, vcs.MaxWebhookPayloadBytes+1)
-	req := httptest.NewRequest(http.MethodPost, "/hooks/gitlab/project", body)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hooks/gitlab/project", body)
 	_, err := c.VerifyHook(req, "")
 	var tooLarge *http.MaxBytesError
 	assert.ErrorAs(t, err, &tooLarge)

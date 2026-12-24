@@ -9,7 +9,6 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const concurrencyRepo = "https://github.com/example/apps.git"
@@ -20,14 +19,14 @@ func newTestApp(name, path string, valueFiles ...string) *v1alpha1.Application {
 		src.Helm = &v1alpha1.ApplicationSourceHelm{ValueFiles: valueFiles}
 	}
 	return &v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "argocd"},
-		Spec:       v1alpha1.ApplicationSpec{Source: src},
+		Name: name, Namespace: "argocd",
+		Spec: v1alpha1.ApplicationSpec{Source: src},
 	}
 }
 
 func newTestAppSet(name, path string) *v1alpha1.ApplicationSet {
 	return &v1alpha1.ApplicationSet{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "argocd"},
+		Name: name, Namespace: "argocd",
 		Spec: v1alpha1.ApplicationSetSpec{
 			Template: v1alpha1.ApplicationSetTemplate{
 				Spec: v1alpha1.ApplicationSpec{
@@ -140,7 +139,7 @@ func TestUnion_DoesNotShareBackingArrays(t *testing.T) {
 	assert.Equal(t, []string{"app-a"}, a.appDirs["apps/shared"])
 	// Look past a's length into its spare capacity: Union must not have
 	// written there.
-	assert.Equal(t, "", a.appDirs["apps/shared"][:2][1])
+	assert.Empty(t, a.appDirs["apps/shared"][:2][1])
 	assert.Equal(t, []string{"app-a", "app-b", "app-c"}, joined.appDirs["apps/shared"])
 }
 

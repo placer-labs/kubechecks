@@ -79,6 +79,11 @@ func (a *ArgoClient) ArgoDB() db.ArgoDB {
 	return argoDB
 }
 
+// argoSettings builds the shared settings manager on first use. It takes no
+// context on purpose: its informers serve every later check, so they must not
+// stop when the check that happened to create them ends.
+//
+//nolint:contextcheck // see above
 func (a *ArgoClient) argoSettings() (*argosettings.SettingsManager, db.ArgoDB) {
 	a.argoDBOnce.Do(func() {
 		a.settingsMgr = argosettings.NewSettingsManager(context.Background(), a.k8s, a.cfg.ArgoCDNamespace)

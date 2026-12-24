@@ -35,7 +35,7 @@ func TestCheckTimeoutCancelsHungCheck(t *testing.T) {
 
 	select {
 	case err := <-done:
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case <-time.After(5 * time.Second):
 		t.Fatal("check was not cancelled by the timeout")
 	}
@@ -57,7 +57,15 @@ func prAt(sha string) EnqueueParams {
 func TestNewCommitCancelsRunningCheck(t *testing.T) {
 	started := make(chan vcs.PullRequest, 3)
 	causes := make(chan error, 3)
-	qm := NewQueueManager(Config{}, blockingCheck(started, causes))
+	// The cancelled check returns only once "three" is queued, so the worker
+	// can't pick up "two" while it is still the latest commit.
+	finish := make(chan struct{})
+	check := blockingCheck(started, causes)
+	qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, ctr container.Container, p []checks.ProcessorEntry, ai AIReviewChecker) error {
+		err := check(ctx, pr, ctr, p, ai)
+		<-finish
+		return err
+	})
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
@@ -65,7 +73,8 @@ func TestNewCommitCancelsRunningCheck(t *testing.T) {
 
 	require.NoError(t, qm.Enqueue(context.Background(), prAt("two")))
 	require.NoError(t, qm.Enqueue(context.Background(), prAt("three")))
-	assert.ErrorIs(t, <-causes, pkg.ErrCheckSuperseded)
+	require.ErrorIs(t, <-causes, pkg.ErrCheckSuperseded)
+	close(finish)
 
 	select {
 	case pr := <-started:
@@ -102,7 +111,7 @@ func TestShutdownCancelsInFlightChecks(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	assert.ErrorIs(t, qm.Shutdown(ctx), context.DeadlineExceeded)
+	require.ErrorIs(t, qm.Shutdown(ctx), context.DeadlineExceeded)
 	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 }
 
@@ -110,7 +119,7 @@ func TestEnqueueAfterShutdownIsRejected(t *testing.T) {
 	qm := NewQueueManager(Config{}, blockingCheck(make(chan vcs.PullRequest, 1), make(chan error, 1)))
 	require.NoError(t, qm.Shutdown(context.Background()))
 
-	assert.ErrorIs(t, qm.Enqueue(context.Background(), prAt("one")), ErrShuttingDown)
+	require.ErrorIs(t, qm.Enqueue(context.Background(), prAt("one")), ErrShuttingDown)
 	qm.mu.RLock()
 	defer qm.mu.RUnlock()
 	assert.Empty(t, qm.queues, "no queue or worker may be created after shutdown")
@@ -170,8 +179,8 @@ func TestShutdownNotifiesQueuedRequestsRightAway(t *testing.T) {
 	}
 
 	cancel()
-	assert.ErrorIs(t, <-shutdownDone, context.Canceled)
-	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
+	require.ErrorIs(t, <-shutdownDone, context.Canceled)
+	require.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 	select {
 	case pr := <-started:
 		t.Fatalf("worker started check %d after shutdown", pr.CheckID)
@@ -198,7 +207,7 @@ func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
 		return qm.closing
 	}, time.Second, 5*time.Millisecond)
 
-	assert.ErrorIs(t, qm.Enqueue(context.Background(), prAt("two")), ErrShuttingDown)
+	require.ErrorIs(t, qm.Enqueue(context.Background(), prAt("two")), ErrShuttingDown)
 	select {
 	case cause := <-causes:
 		t.Fatalf("running check was cancelled: %v", cause)
@@ -206,7 +215,7 @@ func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
 	}
 
 	cancel()
-	<-shutdownDone
+	require.ErrorIs(t, <-shutdownDone, context.Canceled)
 	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 }
 

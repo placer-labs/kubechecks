@@ -29,7 +29,6 @@ import (
 	"github.com/zapier/kubechecks/pkg/git"
 	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/pkg/vcs"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // mockRepoManager is a mock implementation of repoManager interface for testing
@@ -52,8 +51,7 @@ func (m *mockRepoManager) Release(_ context.Context, repo *git.Repo) {
 
 // createTestGitRepo creates a minimal git repository for testing using go-git (no git binary)
 func createTestGitRepo(t *testing.T, branchName string) string {
-	tempDir, err := os.MkdirTemp("", "kubechecks-test-")
-	require.NoError(t, err)
+	tempDir := t.TempDir()
 
 	// Initialize git repo using go-git
 	repo, err := gogit.PlainInit(tempDir, false)
@@ -146,7 +144,6 @@ func TestCheckEventGetRepo(t *testing.T) {
 
 		// Create a real git repo for testing
 		tempDir := createTestGitRepo(t, "main")
-		defer os.RemoveAll(tempDir)
 
 		// Mock expects Clone to be called with HEAD, returns a repo with BranchName="main"
 		mockRM.On("Clone", ctx, mock.Anything, "HEAD").Return(&git.Repo{
@@ -181,7 +178,6 @@ func TestCheckEventGetRepo(t *testing.T) {
 
 		// Create a real git repo for testing
 		tempDir := createTestGitRepo(t, "main")
-		defer os.RemoveAll(tempDir)
 
 		// Mock expects Clone to be called with HEAD
 		mockRM.On("Clone", ctx, mock.Anything, "HEAD").Return(&git.Repo{
@@ -216,7 +212,6 @@ func TestCheckEventGetRepo(t *testing.T) {
 
 		// Create a real git repo for testing
 		tempDir := createTestGitRepo(t, "main")
-		defer os.RemoveAll(tempDir)
 
 		// Mock expects Clone to be called with "main"
 		mockRM.On("Clone", ctx, mock.Anything, "main").Return(&git.Repo{
@@ -251,7 +246,6 @@ func TestCheckEventGetRepo(t *testing.T) {
 
 		// Create a real git repo for testing
 		tempDir := createTestGitRepo(t, "gh-pages")
-		defer os.RemoveAll(tempDir)
 
 		// Mock expects Clone to be called with "gh-pages"
 		mockRM.On("Clone", ctx, mock.Anything, "gh-pages").Return(&git.Repo{
@@ -322,13 +316,13 @@ func TestCheckEvent_GenerateListOfAffectedApps(t *testing.T) {
 				addedAppsSet:  nil,
 				appsSent:      0,
 				appChannel:    nil,
-				generator:     MockGenerator("GenerateApplicationSetApps", []interface{}{[]v1alpha1.Application{}, nil}),
-				matcher: MockMatcher("AffectedApps", []interface{}{
+				generator:     MockGenerator("GenerateApplicationSetApps", []any{[]v1alpha1.Application{}, nil}),
+				matcher: MockMatcher("AffectedApps", []any{
 					affected_apps.AffectedItems{
 						ApplicationSets: []v1alpha1.ApplicationSet{
 							{
-								TypeMeta:   metav1.TypeMeta{Kind: "ApplicationSet", APIVersion: "argoproj.io/v1alpha1"},
-								ObjectMeta: metav1.ObjectMeta{Name: "appset1"},
+								Kind: "ApplicationSet", APIVersion: "argoproj.io/v1alpha1",
+								Name: "appset1",
 							},
 						},
 					},
@@ -359,8 +353,8 @@ func TestCheckEvent_GenerateListOfAffectedApps(t *testing.T) {
 				addedAppsSet:  nil,
 				appsSent:      0,
 				appChannel:    nil,
-				generator:     MockGenerator("GenerateApplicationSetApps", []interface{}{[]v1alpha1.Application{}, nil}),
-				matcher: MockMatcher("AffectedApps", []interface{}{
+				generator:     MockGenerator("GenerateApplicationSetApps", []any{[]v1alpha1.Application{}, nil}),
+				matcher: MockMatcher("AffectedApps", []any{
 					affected_apps.AffectedItems{},
 					fmt.Errorf("mock error"),
 				}),
@@ -389,13 +383,13 @@ func TestCheckEvent_GenerateListOfAffectedApps(t *testing.T) {
 				addedAppsSet:  nil,
 				appsSent:      0,
 				appChannel:    nil,
-				generator:     MockGenerator("GenerateApplicationSetApps", []interface{}{[]v1alpha1.Application{}, fmt.Errorf("mock error")}),
-				matcher: MockMatcher("AffectedApps", []interface{}{
+				generator:     MockGenerator("GenerateApplicationSetApps", []any{[]v1alpha1.Application{}, fmt.Errorf("mock error")}),
+				matcher: MockMatcher("AffectedApps", []any{
 					affected_apps.AffectedItems{
 						ApplicationSets: []v1alpha1.ApplicationSet{
 							{
-								TypeMeta:   metav1.TypeMeta{Kind: "ApplicationSet", APIVersion: "argoproj.io/v1alpha1"},
-								ObjectMeta: metav1.ObjectMeta{Name: "appset1"},
+								Kind: "ApplicationSet", APIVersion: "argoproj.io/v1alpha1",
+								Name: "appset1",
 							},
 						},
 					},
@@ -436,14 +430,14 @@ func TestCheckEvent_GenerateListOfAffectedApps(t *testing.T) {
 	}
 }
 
-func MockMatcher(methodName string, returns []interface{}) affected_apps.Matcher {
+func MockMatcher(methodName string, returns []any) affected_apps.Matcher {
 	mockClient := new(affectedappsmocks.MockMatcher)
 	mockClient.On(methodName, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(returns...)
 
 	return mockClient
 }
 
-func MockGenerator(methodName string, returns []interface{}) generator.AppsGenerator {
+func MockGenerator(methodName string, returns []any) generator.AppsGenerator {
 	mockClient := new(generatorsmocks.MockAppsGenerator)
 	mockClient.On(methodName, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(returns...)
 
@@ -471,7 +465,6 @@ func TestProcessReleasesClonedRepos(t *testing.T) {
 	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, mock.Anything).Return(nil).Maybe()
 
 	tempDir := createTestGitRepo(t, "main")
-	t.Cleanup(func() { _ = os.RemoveAll(tempDir) })
 	cloned := &git.Repo{Directory: tempDir, BranchName: "main", CloneURL: cloneURL}
 	mockRM := new(mockRepoManager)
 	mockRM.On("Clone", ctx, mock.Anything, "HEAD").Return(cloned, nil)

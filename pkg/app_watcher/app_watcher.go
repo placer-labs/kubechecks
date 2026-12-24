@@ -83,7 +83,7 @@ func (ctrl *ApplicationWatcher) Run(ctx context.Context, processors int) {
 
 // onAdd is the function executed when the informer notifies the
 // presence of a new Application in the namespace
-func (ctrl *ApplicationWatcher) onApplicationAdded(obj interface{}) {
+func (ctrl *ApplicationWatcher) onApplicationAdded(obj any) {
 	app, ok := canProcessApp(obj)
 	if !ok {
 		return
@@ -96,7 +96,7 @@ func (ctrl *ApplicationWatcher) onApplicationAdded(obj interface{}) {
 	ctrl.vcsToArgoMap.AddApp(app)
 }
 
-func (ctrl *ApplicationWatcher) onApplicationUpdated(old, new interface{}) {
+func (ctrl *ApplicationWatcher) onApplicationUpdated(old, new any) {
 	newApp, newOk := canProcessApp(new)
 	oldApp, oldOk := canProcessApp(old)
 	if !newOk || !oldOk {
@@ -116,7 +116,7 @@ func (ctrl *ApplicationWatcher) onApplicationUpdated(old, new interface{}) {
 
 }
 
-func (ctrl *ApplicationWatcher) onApplicationDeleted(obj interface{}) {
+func (ctrl *ApplicationWatcher) onApplicationDeleted(obj any) {
 	app, ok := canProcessApp(obj)
 	if !ok {
 		return
@@ -194,7 +194,7 @@ func (ctrl *ApplicationWatcher) newApplicationInformerAndLister(refreshTimeout t
 	return informer, lister
 }
 
-func canProcessApp(obj interface{}) (*appv1alpha1.Application, bool) {
+func canProcessApp(obj any) (*appv1alpha1.Application, bool) {
 	app, ok := obj.(*appv1alpha1.Application)
 	if !ok {
 		return nil, false

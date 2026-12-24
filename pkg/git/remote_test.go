@@ -21,14 +21,14 @@ func newLocalRemote(t *testing.T, branches ...string) string {
 	dir := t.TempDir()
 	remote := filepath.Join(dir, "remote.git")
 	_, err := gogit.PlainInitWithOptions(remote, &gogit.PlainInitOptions{
-		InitOptions: gogit.InitOptions{DefaultBranch: plumbing.Main},
-		Bare:        true,
+		DefaultBranch: plumbing.Main,
+		Bare:          true,
 	})
 	require.NoError(t, err)
 
 	work := filepath.Join(dir, "work")
 	repo, err := gogit.PlainInitWithOptions(work, &gogit.PlainInitOptions{
-		InitOptions: gogit.InitOptions{DefaultBranch: plumbing.Main},
+		DefaultBranch: plumbing.Main,
 	})
 	require.NoError(t, err)
 	wt, err := repo.Worktree()
