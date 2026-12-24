@@ -1,6 +1,7 @@
 package helmchart
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -180,15 +181,16 @@ func (f *fakeOCIRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestCache_EnsureChart_OCIRegistry(t *testing.T) {
-	const auth = "Basic dXNlcjpwYXNz" // user:pass
+	// Dummy test credentials, encoded at runtime.
+	userPass := base64.StdEncoding.EncodeToString([]byte("user:pass"))
 
 	tests := map[string]struct {
 		registryAuth string
 		credentials  string
 	}{
 		"credentials from the helm registry config": {
-			registryAuth: auth,
-			credentials:  `{"auths":{"%s":{"auth":"dXNlcjpwYXNz"}}}`,
+			registryAuth: "Basic " + userPass,
+			credentials:  `{"auths":{"%s":{"auth":"` + userPass + `"}}}`,
 		},
 		// Helm 3 special-cased an empty config file; Helm 4 relies on oras-go
 		// (v2.7+) treating it as empty, so guard that.
