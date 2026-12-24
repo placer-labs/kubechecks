@@ -111,8 +111,10 @@ func TestStartupTasksWithoutLeaderElection(t *testing.T) {
 // it, so it can't take the lease on its way out.
 func TestNoElectionAfterShutdown(t *testing.T) {
 	clientset := fake.NewClientset()
-	r := newReplica(t, clientset, "a", make(chan struct{}))
+	release := make(chan struct{})
+	r := newReplica(t, clientset, "a", release)
 	t.Cleanup(func() {
+		close(release) // a check the catch-up should not have queued
 		if r.srv.stopElection != nil {
 			r.stop()
 		}
