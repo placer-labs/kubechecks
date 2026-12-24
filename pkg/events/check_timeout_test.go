@@ -32,6 +32,7 @@ func timedOutCtx(t *testing.T) context.Context {
 func TestPublishAfterTimeout(t *testing.T) {
 	client := vcsmocks.NewMockClient(t)
 	client.EXPECT().MaxCommentLength().Return(65000)
+	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("abc", nil).Once()
 	hasNote := func(s string) bool {
 		return strings.Contains(s, "timed out") && strings.Contains(s, "kubechecks again")
 	}
@@ -95,6 +96,7 @@ func (slowAggregator) AggregateReviews(ctx context.Context, _ map[string]string)
 func TestPublishWhenDeadlinePassesDuringAggregation(t *testing.T) {
 	client := vcsmocks.NewMockClient(t)
 	client.EXPECT().MaxCommentLength().Return(65000)
+	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("abc", nil).Once()
 	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
 	noNote := func(chunks []string) bool { return len(chunks) == 1 && !strings.Contains(chunks[0], "timed out") }
 	client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.MatchedBy(noNote)).Return(nil).Once()
@@ -125,6 +127,7 @@ func TestTimedOutStatusIsSetFirst(t *testing.T) {
 	var calls []string
 	client := vcsmocks.NewMockClient(t)
 	client.EXPECT().MaxCommentLength().Return(65000)
+	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("abc", nil).Once()
 	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
 	client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.Anything).
 		Run(func(mock.Arguments) { calls = append(calls, "comment") }).Return(nil).Once()

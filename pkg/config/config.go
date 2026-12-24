@@ -67,10 +67,13 @@ type ServerConfig struct {
 	GitCreds GitCredsFunc `mapstructure:"-" json:"-"`
 
 	// webhooks
-	EnsureWebhooks bool   `mapstructure:"ensure-webhooks"`
-	WebhookSecret  string `mapstructure:"webhook-secret"`
-	WebhookUrlBase string `mapstructure:"webhook-url-base"`
-	UrlPrefix      string `mapstructure:"webhook-url-prefix"`
+	EnsureWebhooks bool `mapstructure:"ensure-webhooks"`
+	// CatchupRepos are the repositories whose open PRs/MRs are checked at
+	// startup when their head commit has no result. Empty turns it off.
+	CatchupRepos   []string `mapstructure:"catchup-repos"`
+	WebhookSecret  string   `mapstructure:"webhook-secret"`
+	WebhookUrlBase string   `mapstructure:"webhook-url-base"`
+	UrlPrefix      string   `mapstructure:"webhook-url-prefix"`
 
 	// checks
 	// -- diff

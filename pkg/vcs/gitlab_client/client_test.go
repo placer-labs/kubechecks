@@ -448,6 +448,14 @@ func (m *MockMergeRequestsService) UpdateMergeRequest(pid any, mergeRequest int6
 	return args.Get(0).(*gitlab.MergeRequest), args.Get(1).(*gitlab.Response), args.Error(2)
 }
 
+func (m *MockMergeRequestsService) ListProjectMergeRequests(pid any, opt *gitlab.ListProjectMergeRequestsOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.BasicMergeRequest, *gitlab.Response, error) {
+	args := m.Called(pid, opt, options)
+	if args.Get(0) == nil {
+		return nil, args.Get(1).(*gitlab.Response), args.Error(2)
+	}
+	return args.Get(0).([]*gitlab.BasicMergeRequest), args.Get(1).(*gitlab.Response), args.Error(2)
+}
+
 func (m *MockMergeRequestsService) GetMergeRequest(pid any, mergeRequest int64, opt *gitlab.GetMergeRequestsOptions, options ...gitlab.RequestOptionFunc) (*gitlab.MergeRequest, *gitlab.Response, error) {
 	args := m.Called(pid, mergeRequest, opt, options)
 	if args.Get(0) == nil {

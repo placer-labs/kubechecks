@@ -643,3 +643,74 @@ func (_c *MockPullRequestsServices_ListFilesIter_Call) RunAndReturn(run func(ctx
 	_c.Call.Return(run)
 	return _c
 }
+
+// ListIter provides a mock function for the type MockPullRequestsServices
+func (_mock *MockPullRequestsServices) ListIter(ctx context.Context, owner string, repo string, opts *github.PullRequestListOptions) iter.Seq2[*github.PullRequest, error] {
+	ret := _mock.Called(ctx, owner, repo, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListIter")
+	}
+
+	var r0 iter.Seq2[*github.PullRequest, error]
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, *github.PullRequestListOptions) iter.Seq2[*github.PullRequest, error]); ok {
+		r0 = returnFunc(ctx, owner, repo, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(iter.Seq2[*github.PullRequest, error])
+		}
+	}
+	return r0
+}
+
+// MockPullRequestsServices_ListIter_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListIter'
+type MockPullRequestsServices_ListIter_Call struct {
+	*mock.Call
+}
+
+// ListIter is a helper method to define mock.On call
+//   - ctx context.Context
+//   - owner string
+//   - repo string
+//   - opts *github.PullRequestListOptions
+func (_e *MockPullRequestsServices_Expecter) ListIter(ctx any, owner any, repo any, opts any) *MockPullRequestsServices_ListIter_Call {
+	return &MockPullRequestsServices_ListIter_Call{Call: _e.mock.On("ListIter", ctx, owner, repo, opts)}
+}
+
+func (_c *MockPullRequestsServices_ListIter_Call) Run(run func(ctx context.Context, owner string, repo string, opts *github.PullRequestListOptions)) *MockPullRequestsServices_ListIter_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 *github.PullRequestListOptions
+		if args[3] != nil {
+			arg3 = args[3].(*github.PullRequestListOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockPullRequestsServices_ListIter_Call) Return(seq2 iter.Seq2[*github.PullRequest, error]) *MockPullRequestsServices_ListIter_Call {
+	_c.Call.Return(seq2)
+	return _c
+}
+
+func (_c *MockPullRequestsServices_ListIter_Call) RunAndReturn(run func(ctx context.Context, owner string, repo string, opts *github.PullRequestListOptions) iter.Seq2[*github.PullRequest, error]) *MockPullRequestsServices_ListIter_Call {
+	_c.Call.Return(run)
+	return _c
+}

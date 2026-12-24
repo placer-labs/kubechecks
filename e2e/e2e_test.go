@@ -227,11 +227,17 @@ func TestOutdatedReportHidden(t *testing.T) {
 
 // Deleting the kubechecks pod while it checks a pull request must not leave
 // the commit status pending: on SIGTERM the in-flight check is cancelled and
-// reports a final status before the pod goes.
+// reports a final status before the pod goes. A pull request whose webhook
+// never arrived is checked when the new pod starts (KUBECHECKS_CATCHUP_REPOS).
 //
 // Runs last: it replaces the kubechecks pod.
 func TestShutdownMidCheckSettlesStatus(t *testing.T) {
 	e := loadEnv(t)
+	// Numbered before the interrupted one, so the catch-up checks it first.
+	missed := e.openPR(t, prSpec{
+		Number: prNumber(7),
+		Files:  map[string]string{"apps/plain/configmap.yaml": plainConfigMap("missed", "")},
+	})
 	pr := e.openPR(t, prSpec{
 		Number: prNumber(9),
 		Files:  map[string]string{"apps/plain/configmap.yaml": plainConfigMap("orange", "")},
@@ -263,6 +269,12 @@ func TestShutdownMidCheckSettlesStatus(t *testing.T) {
 	if r.State == "success" {
 		t.Errorf("commit status %q for a check that never finished", r.State)
 	}
+
+	r = e.waitForCheck(t, missed, since)
+	if r.State != "success" {
+		t.Errorf("missed pull request: commit status %q, want success", r.State)
+	}
+	requireContains(t, "missed pull request report", r.Comment, "e2e-plain", "+  color: missed")
 }
 
 func hasStatus(s fakeState, sha string, since int, state string) bool {

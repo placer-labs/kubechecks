@@ -619,6 +619,10 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 // report, so the pod may exit while it runs.
 const timeoutReportTimeout = 6 * time.Second
 
+// headReadTimeout bounds reading the PR head before publishing. It comes out
+// of a timed-out check's timeoutReportTimeout, so it stays well under it.
+const headReadTimeout = 2 * time.Second
+
 // publish writes the results into the check's comment and the AI review
 // comment, and sets the commit status. If the check timed out, it still
 // posts what finished, with a note, and the status is at least an error: a
@@ -631,6 +635,14 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 	if stoppedByQueue(ctx) {
 		// A newer commit or shutdown: settle reports it, this check posts nothing.
 		return fmt.Errorf("check stopped before publishing: %w", context.Cause(ctx))
+	}
+	// The queue cancels a check only for commits this replica saw: ask the
+	// VCS again, since a push may have reached another one meanwhile.
+	headCtx, cancelHead := context.WithTimeout(context.WithoutCancel(ctx), headReadTimeout)
+	superseded := ce.isSuperseded(headCtx)
+	cancelHead()
+	if superseded {
+		return nil
 	}
 
 	var (

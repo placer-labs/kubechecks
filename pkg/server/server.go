@@ -259,6 +259,7 @@ func (s *Server) Start(ctx context.Context) error {
 			log.Warn().Err(err).Msg("failed to create webhooks")
 		}
 	}()
+	go s.newCatchUp(0).run(ctx)
 
 	log.Info().Msg("starting HTTP server on :8080")
 	if err := webhooks.Start(":8080"); err != nil && !errors.Is(err, http.ErrServerClosed) {

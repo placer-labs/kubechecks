@@ -585,3 +585,80 @@ func (_c *MockRepositoriesServices_ListHooksIter_Call) RunAndReturn(run func(ctx
 	_c.Call.Return(run)
 	return _c
 }
+
+// ListStatusesIter provides a mock function for the type MockRepositoriesServices
+func (_mock *MockRepositoriesServices) ListStatusesIter(ctx context.Context, owner string, repo string, ref string, opts *github.ListOptions) iter.Seq2[*github.RepoStatus, error] {
+	ret := _mock.Called(ctx, owner, repo, ref, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListStatusesIter")
+	}
+
+	var r0 iter.Seq2[*github.RepoStatus, error]
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, *github.ListOptions) iter.Seq2[*github.RepoStatus, error]); ok {
+		r0 = returnFunc(ctx, owner, repo, ref, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(iter.Seq2[*github.RepoStatus, error])
+		}
+	}
+	return r0
+}
+
+// MockRepositoriesServices_ListStatusesIter_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListStatusesIter'
+type MockRepositoriesServices_ListStatusesIter_Call struct {
+	*mock.Call
+}
+
+// ListStatusesIter is a helper method to define mock.On call
+//   - ctx context.Context
+//   - owner string
+//   - repo string
+//   - ref string
+//   - opts *github.ListOptions
+func (_e *MockRepositoriesServices_Expecter) ListStatusesIter(ctx any, owner any, repo any, ref any, opts any) *MockRepositoriesServices_ListStatusesIter_Call {
+	return &MockRepositoriesServices_ListStatusesIter_Call{Call: _e.mock.On("ListStatusesIter", ctx, owner, repo, ref, opts)}
+}
+
+func (_c *MockRepositoriesServices_ListStatusesIter_Call) Run(run func(ctx context.Context, owner string, repo string, ref string, opts *github.ListOptions)) *MockRepositoriesServices_ListStatusesIter_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 *github.ListOptions
+		if args[4] != nil {
+			arg4 = args[4].(*github.ListOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockRepositoriesServices_ListStatusesIter_Call) Return(seq2 iter.Seq2[*github.RepoStatus, error]) *MockRepositoriesServices_ListStatusesIter_Call {
+	_c.Call.Return(seq2)
+	return _c
+}
+
+func (_c *MockRepositoriesServices_ListStatusesIter_Call) RunAndReturn(run func(ctx context.Context, owner string, repo string, ref string, opts *github.ListOptions) iter.Seq2[*github.RepoStatus, error]) *MockRepositoriesServices_ListStatusesIter_Call {
+	_c.Call.Return(run)
+	return _c
+}

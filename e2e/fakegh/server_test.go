@@ -221,3 +221,39 @@ func TestGitClone(t *testing.T) {
 		t.Fatalf("cloned file: %q, %v", b, err)
 	}
 }
+
+// Open pull requests are listed, and a commit's statuses come newest first.
+func TestListPullsAndStatuses(t *testing.T) {
+	srv, _ := newTestServer(t)
+	repo := srv.URL + "/api/v3/repos/e2e/fixtures"
+	var opened struct {
+		PullRequest struct {
+			Head struct {
+				SHA string `json:"sha"`
+			} `json:"head"`
+		} `json:"pull_request"`
+	}
+	for _, n := range []int{9, 3} {
+		do(t, "POST", srv.URL+"/_e2e/prs", openPullRequest{Number: n, Files: map[string]string{"values/v.yaml": "color: " + strconv.Itoa(n) + "\n"}}, &opened)
+	}
+	var pulls []struct {
+		Number int `json:"number"`
+	}
+	do(t, "GET", repo+"/pulls?state=open", nil, &pulls)
+	if len(pulls) != 2 || pulls[0].Number != 3 || pulls[1].Number != 9 {
+		t.Fatalf("pulls = %+v", pulls)
+	}
+
+	sha := opened.PullRequest.Head.SHA
+	for _, state := range []string{"pending", "success"} {
+		do(t, "POST", repo+"/statuses/"+sha, map[string]string{"state": state, "context": "kubechecks"}, nil)
+	}
+	var statuses []struct {
+		State     string `json:"state"`
+		UpdatedAt string `json:"updated_at"`
+	}
+	do(t, "GET", repo+"/commits/"+sha+"/statuses", nil, &statuses)
+	if len(statuses) != 2 || statuses[0].State != "success" || statuses[0].UpdatedAt == "" {
+		t.Fatalf("statuses = %+v", statuses)
+	}
+}

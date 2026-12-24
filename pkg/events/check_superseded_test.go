@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
 	"github.com/zapier/kubechecks/pkg/container"
+	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -38,4 +41,21 @@ func TestIsSuperseded(t *testing.T) {
 			assert.Equal(t, tt.want, ce.isSuperseded(context.Background()))
 		})
 	}
+}
+
+// A check whose PR moved on while it ran, for example through a push handled
+// by another replica, posts no results: they would cover the newer check's.
+func TestPublishSkipsResultsOfSupersededCheck(t *testing.T) {
+	client := vcsmocks.NewMockClient(t) // strict: no comment or status may be posted
+	client.On("GetPullRequestHeadSHA", mock.Anything, mock.Anything).Return("def", nil).Once()
+	ce := &CheckEvent{
+		logger:      zerolog.Nop(),
+		pullRequest: vcs.PullRequest{SHA: "abc"},
+		ctr:         container.Container{VcsClient: client},
+		vcsNote:     msg.NewMessage("repo", 1, 42, client),
+		aiNote:      &msg.Message{NoteID: 43},
+	}
+	require.NoError(t, ce.publish(context.Background(), time.Now()))
+	assert.True(t, ce.superseded)
+	require.NoError(t, ce.settle(context.Background(), nil), "settle sets no status either")
 }

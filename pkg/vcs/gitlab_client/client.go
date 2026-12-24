@@ -270,6 +270,12 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 		return nilPr, fmt.Errorf("failed to get merge request '%d' in project '%s': %w", mrNumber, repoPath, err)
 	}
 
+	return c.buildRepoFromMergeRequest(project, &mergeRequest.BasicMergeRequest), nil
+}
+
+// buildRepoFromMergeRequest builds a vcs.PullRequest from a merge request
+// read from the API and its target project.
+func (c *Client) buildRepoFromMergeRequest(project *gitlab.Project, mergeRequest *gitlab.BasicMergeRequest) vcs.PullRequest {
 	return vcs.PullRequest{
 		BaseRef:       mergeRequest.TargetBranch,
 		HeadRef:       headRevision(mergeRequest.SourceProjectID, mergeRequest.TargetProjectID, mergeRequest.SourceBranch, mergeRequest.SHA),
@@ -289,7 +295,7 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 		URL:           mergeRequest.WebURL,
 
 		Config: c.cfg,
-	}, nil
+	}
 }
 
 // headRevision names the MR head in the target project. A fork's branch name
