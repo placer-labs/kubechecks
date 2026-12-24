@@ -209,3 +209,107 @@ func TestEnqueueDuringShutdownKeepsRunningCheck(t *testing.T) {
 	<-shutdownDone
 	assert.ErrorIs(t, <-causes, pkg.ErrShuttingDown)
 }
+
+// A PR opened with the filter label on gets an opened and a labeled event
+// for the same commit, in either order; the commit is checked once. A replan
+// comment still checks it again.
+func TestOpenedWithFilterLabelIsCheckedOnce(t *testing.T) {
+	at := func(sha string, trigger vcs.Trigger) EnqueueParams {
+		p := prAt(sha)
+		p.PullRequest.Trigger = trigger
+		return p
+	}
+
+	for name, first := range map[string]vcs.Trigger{"opened first": vcs.TriggerOpened, "labeled first": vcs.TriggerLabel} {
+		t.Run(name, func(t *testing.T) {
+			second := vcs.TriggerLabel
+			if first == vcs.TriggerLabel {
+				second = vcs.TriggerOpened
+			}
+			started := make(chan vcs.PullRequest, 4)
+			release := make(chan struct{})
+			qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+				started <- pr
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return nil
+			})
+			t.Cleanup(func() { qm.cancelAll(nil) })
+
+			require.NoError(t, qm.Enqueue(context.Background(), at("one", first)))
+			assert.Equal(t, first, (<-started).Trigger)
+
+			require.NoError(t, qm.Enqueue(context.Background(), at("one", second)), "running commit")
+			require.NoError(t, qm.Enqueue(context.Background(), at("one", vcs.TriggerOther)), "replan")
+			close(release)
+
+			assert.Equal(t, vcs.TriggerOther, (<-started).Trigger, "the replan runs")
+			select {
+			case pr := <-started:
+				t.Fatalf("commit %s checked again (trigger %d)", pr.SHA, pr.Trigger)
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	}
+}
+
+// A labeled request is a duplicate only of one that is actually queued or
+// running: a request the full queue turned away doesn't count.
+func TestRejectedRequestDoesNotSwallowLabel(t *testing.T) {
+	started := make(chan vcs.PullRequest, 4)
+	release := make(chan struct{})
+	qm := NewQueueManager(Config{QueueSize: 1}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		started <- pr
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	other := func(id int, sha string, trigger vcs.Trigger) EnqueueParams {
+		p := prAt(sha)
+		p.PullRequest.CheckID = id
+		p.PullRequest.Trigger = trigger
+		return p
+	}
+	require.NoError(t, qm.Enqueue(context.Background(), other(1, "a", vcs.TriggerOther)))
+	<-started
+	require.NoError(t, qm.Enqueue(context.Background(), other(2, "b", vcs.TriggerOther)), "fills the queue")
+	require.Error(t, qm.Enqueue(context.Background(), other(7, "one", vcs.TriggerOpened)), "queue full")
+
+	close(release)
+	<-started // PR 2
+	require.NoError(t, qm.Enqueue(context.Background(), other(7, "one", vcs.TriggerLabel)))
+	select {
+	case pr := <-started:
+		assert.Equal(t, vcs.TriggerLabel, pr.Trigger)
+	case <-time.After(5 * time.Second):
+		t.Fatal("adding the label after the queue was full never checked the commit")
+	}
+}
+
+// A newer commit the full queue turned away doesn't cancel the running check:
+// nothing would check either commit then.
+func TestRejectedCommitDoesNotCancelRunningCheck(t *testing.T) {
+	started := make(chan vcs.PullRequest, 2)
+	causes := make(chan error, 2)
+	qm := NewQueueManager(Config{QueueSize: 1}, blockingCheck(started, causes))
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	require.NoError(t, qm.Enqueue(context.Background(), prAt("one")))
+	<-started
+	fill := prAt("x")
+	fill.PullRequest.CheckID = 2
+	require.NoError(t, qm.Enqueue(context.Background(), fill))
+	require.Error(t, qm.Enqueue(context.Background(), prAt("two")), "queue full")
+
+	select {
+	case err := <-causes:
+		t.Fatalf("running check was cancelled: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+}

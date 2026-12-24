@@ -41,7 +41,12 @@ func (c *Client) ParseHook(ctx context.Context, r *http.Request, request []byte)
 			return nilPr, vcs.ErrInvalidType
 		}
 		switch p.GetAction() {
-		case "opened", "synchronize", "reopened":
+		case "opened", "reopened":
+			log.Info().Str("action", p.GetAction()).Msg("handling Github event from PR")
+			pr := c.buildRepoFromEvent(p)
+			pr.Trigger = vcs.TriggerOpened
+			return pr, nil
+		case "synchronize":
 			log.Info().Str("action", p.GetAction()).Msg("handling Github event from PR")
 			return c.buildRepoFromEvent(p), nil
 		case "edited":
@@ -51,6 +56,22 @@ func (c *Client) ParseHook(ctx context.Context, r *http.Request, request []byte)
 			}
 			log.Info().Str("action", p.GetAction()).Msg("handling Github base branch change from PR")
 			return c.buildRepoFromEvent(p), nil
+		case "labeled":
+			// Adding the filter label opts the PR in, so check it now
+			// rather than at the next push. Removing it (unlabeled) makes
+			// the PR fail the filter, and other labels change nothing.
+			if !vcs.IsFilterLabel(p.GetLabel().GetName(), c.cfg.LabelFilter) {
+				log.Info().Str("action", p.GetAction()).Msg("ignoring Github pull request label that is not the label filter")
+				return nilPr, vcs.ErrInvalidType
+			}
+			if p.GetPullRequest().GetState() != "open" {
+				log.Info().Str("action", p.GetAction()).Msg("ignoring Github label filter added to a closed PR")
+				return nilPr, vcs.ErrInvalidType
+			}
+			log.Info().Str("action", p.GetAction()).Str("label", p.GetLabel().GetName()).Msg("handling Github label filter added to PR")
+			pr := c.buildRepoFromEvent(p)
+			pr.Trigger = vcs.TriggerLabel
+			return pr, nil
 		default:
 			log.Info().Str("action", p.GetAction()).Msg("ignoring Github pull request event due to non commit based action")
 			return nilPr, vcs.ErrInvalidType
@@ -146,7 +167,7 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 		return nilPr, errors.Wrap(err, "failed to get repo")
 	}
 
-	pullRequest, _, err := c.googleClient.PullRequests.Get(ctx, ownerName, repoName, int(prNumber))
+	pullRequest, err := c.getPullRequest(ctx, ownerName, repoName, int(prNumber))
 	if err != nil {
 		return nilPr, errors.Wrap(err, "failed to get pull request")
 	}

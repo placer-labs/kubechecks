@@ -19,7 +19,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 	defer span.End()
 
 	// Retry configuration for waiting on GitHub to compute merge commit SHA.
-	// This waits for a condition; for a call that fails, see retryConfig.do.
+	// This waits for a condition; getPullRequest retries a read that fails.
 	rc := c.archiveRetry.withDefaults(10, 1*time.Second, 16*time.Second)
 
 	var ghPR *github.PullRequest
@@ -29,7 +29,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 	// Retry loop: GitHub needs time to compute merge_commit_sha after PR creation/update
 	for attempt := 0; attempt <= rc.maxRetries; attempt++ {
 		// Get PR details to find merge_commit_sha
-		ghPR, _, err = c.googleClient.PullRequests.Get(ctx, pr.Owner, pr.Name, pr.CheckID)
+		ghPR, err = c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 		if err != nil {
 			return "", errors.Wrap(err, "failed to get PR details")
 		}
@@ -149,7 +149,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 }
 
 func (c *Client) GetPullRequestHeadSHA(ctx context.Context, pr vcs.PullRequest) (string, error) {
-	ghPR, _, err := c.googleClient.PullRequests.Get(ctx, pr.Owner, pr.Name, pr.CheckID)
+	ghPR, err := c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to get PR details")
 	}

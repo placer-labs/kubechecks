@@ -58,8 +58,14 @@ type RepoQueue struct {
 	processFunc  ProcessFunc
 	rootCtx      context.Context
 
-	latestSHA map[int]string
-	running   map[int]runningCheck
+	latest  map[int]latestCommit
+	running map[int]runningCheck
+}
+
+// latestCommit is the commit to check for a PR, and what asked for it.
+type latestCommit struct {
+	sha     string
+	trigger vcs.Trigger
 }
 
 type runningCheck struct {
@@ -153,7 +159,7 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 				checkTimeout: qm.checkTimeout,
 				processFunc:  qm.processFunc,
 				rootCtx:      qm.rootCtx,
-				latestSHA:    make(map[int]string),
+				latest:       make(map[int]latestCommit),
 				running:      make(map[int]runningCheck),
 			}
 			qm.queues[repoKey] = queue
@@ -181,24 +187,26 @@ func (qm *QueueManager) Enqueue(ctx context.Context, params EnqueueParams) error
 
 	// Hold the read lock while sending, so Shutdown (which takes the write
 	// lock to set closing) can't close the queue between the check and the
-	// send. The send doesn't block. Supersede only once the request is
-	// accepted: during shutdown it would cancel a running check for a
-	// commit that will then not be checked either.
+	// send. The send doesn't block. offer supersedes only once the request
+	// is queued: during shutdown, or with the queue full, it would cancel a
+	// running check for a commit that will then not be checked either.
 	qm.mu.RLock()
-	sent, closing := false, qm.closing
+	sent, duplicate, closing := false, false, qm.closing
 	if !closing {
-		queue.supersede(params.PullRequest)
-		select {
-		case queue.queue <- request:
-			sent = true
-		default:
-		}
+		sent, duplicate = queue.offer(request)
 	}
 	qm.mu.RUnlock()
 
 	switch {
 	case closing:
 		return ErrShuttingDown
+	case duplicate:
+		log.Info().
+			Str("repo", params.PullRequest.CloneURL).
+			Int("check_id", params.PullRequest.CheckID).
+			Str("sha", params.PullRequest.SHA).
+			Msg("label filter added to a commit already being checked, not checking it twice")
+		return nil
 	case sent:
 		repoWorkerRequestsTotal.Inc()
 		repoWorkerQueueSize.WithLabelValues(repoKey).Set(float64(len(queue.queue)))
@@ -382,21 +390,48 @@ func (rq *RepoQueue) processRequest(request *CheckRequest) {
 		Msg("worker completed request")
 }
 
-// supersede records pr.SHA as the commit to check for this PR and cancels a
-// running check for an older commit.
-func (rq *RepoQueue) supersede(pr vcs.PullRequest) {
+// offer queues request, recording its commit as the one to check for the PR
+// and cancelling a running check for an older commit. It does neither when
+// the queue is full.
+//
+// It reports a duplicate, changing nothing, when request is for the same
+// commit as one already queued or running and the two are an opened and a
+// labeled event (or two labeled ones): a PR opened with the filter label on
+// gets both events, in either order.
+//
+// The send doesn't block, so it happens under rq.mu: a worker can't begin the
+// request before its commit is recorded, and a duplicate can't be judged
+// against a request that then fails to queue.
+func (rq *RepoQueue) offer(request *CheckRequest) (sent, duplicate bool) {
+	pr := request.PullRequest
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	rq.latestSHA[pr.CheckID] = pr.SHA
+	if prev, ok := rq.latest[pr.CheckID]; ok && prev.sha == pr.SHA && sameOpening(prev.trigger, pr.Trigger) {
+		return false, true
+	}
+	select {
+	case rq.queue <- request:
+	default:
+		return false, false
+	}
+	rq.latest[pr.CheckID] = latestCommit{sha: pr.SHA, trigger: pr.Trigger}
 	if r, ok := rq.running[pr.CheckID]; ok && r.sha != pr.SHA {
 		r.cancel(pkg.ErrCheckSuperseded)
 	}
+	return true, false
+}
+
+// sameOpening reports whether two triggers for the same commit are the
+// opened and labeled events of one PR being opened with its label.
+func sameOpening(a, b vcs.Trigger) bool {
+	isOpening := func(t vcs.Trigger) bool { return t == vcs.TriggerOpened || t == vcs.TriggerLabel }
+	return (a == vcs.TriggerLabel || b == vcs.TriggerLabel) && isOpening(a) && isOpening(b)
 }
 
 func (rq *RepoQueue) begin(pr vcs.PullRequest) (context.Context, bool) {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
-	if latest, ok := rq.latestSHA[pr.CheckID]; ok && latest != pr.SHA {
+	if latest, ok := rq.latest[pr.CheckID]; ok && latest.sha != pr.SHA {
 		return nil, false
 	}
 	ctx, cancel := context.WithCancelCause(rq.rootCtx)
@@ -411,8 +446,8 @@ func (rq *RepoQueue) end(pr vcs.PullRequest) {
 		r.cancel(nil)
 		delete(rq.running, pr.CheckID)
 	}
-	if rq.latestSHA[pr.CheckID] == pr.SHA {
-		delete(rq.latestSHA, pr.CheckID)
+	if rq.latest[pr.CheckID].sha == pr.SHA {
+		delete(rq.latest, pr.CheckID)
 	}
 }
 
