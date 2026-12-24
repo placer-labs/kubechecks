@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"runtime/debug"
 	"strings"
@@ -117,7 +118,10 @@ func (w *worker) processApp(ctx context.Context, app v1alpha1.Application) {
 
 	// Argo diff logic wants unformatted manifests but everything else wants them as YAML, so we prepare both
 	yamlManifests := convertJsonToYamlManifests(jsonManifests)
-	rootLogger.Trace().Msgf("Manifests:\n%+v\n", yamlManifests)
+	// Only which objects: the manifests themselves include Secrets.
+	if e := rootLogger.Trace(); e.Enabled() {
+		e.Strs("manifests", manifestRefs(jsonManifests)).Msg("rendered manifests")
+	}
 
 	k8sVersion, err := w.ctr.ArgoClient.GetKubernetesVersionByApplication(ctx, app)
 	if err != nil {
@@ -340,6 +344,27 @@ func isNetworkErrorMessage(msg string) bool {
 		}
 	}
 	return false
+}
+
+// manifestRefs names each rendered manifest as "Kind namespace/name",
+// leaving out its content.
+func manifestRefs(jsonManifests []string) []string {
+	refs := make([]string, 0, len(jsonManifests))
+	for _, manifest := range jsonManifests {
+		var obj struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal([]byte(manifest), &obj); err != nil {
+			refs = append(refs, "(unparseable manifest)")
+			continue
+		}
+		refs = append(refs, fmt.Sprintf("%s %s/%s", obj.Kind, obj.Metadata.Namespace, obj.Metadata.Name))
+	}
+	return refs
 }
 
 func convertJsonToYamlManifests(jsonManifests []string) []string {

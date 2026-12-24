@@ -125,10 +125,11 @@ func filterManifests(manifests []string) []string {
 }
 
 // isExcludedKind checks if a YAML manifest is a kind that should be excluded from LLM context.
+// A manifest whose kind can't be read is excluded too, since it may be a Secret.
 func isExcludedKind(manifest string) bool {
 	var meta typeMeta
 	if err := yaml.Unmarshal([]byte(manifest), &meta); err != nil {
-		return false
+		return true
 	}
 	return excludedKinds[meta.Kind]
 }

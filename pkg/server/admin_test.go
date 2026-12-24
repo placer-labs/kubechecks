@@ -40,7 +40,8 @@ func TestAdminHandlerServesPprofWhenEnabled(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, get(h, "/debug/pprof/"))
 	assert.Equal(t, http.StatusOK, get(h, "/debug/pprof/goroutine?debug=1"))
-	assert.Equal(t, http.StatusOK, get(h, "/debug/pprof/cmdline"))
+	assert.Equal(t, http.StatusOK, get(h, "/debug/pprof/symbol"))
+	assert.Equal(t, http.StatusNotFound, get(h, "/debug/pprof/cmdline"), "the process arguments are not served")
 }
 
 func TestListenAdmin(t *testing.T) {

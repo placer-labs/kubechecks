@@ -116,9 +116,18 @@ func TestRenderedManifestsTool(t *testing.T) {
 		{
 			name: "truncates large manifests",
 			manifests: []string{
-				strings.Repeat("a", maxManifestBytes+1000),
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: big\ndata:\n  blob: " + strings.Repeat("a", maxManifestBytes+1000),
 			},
 			wantContains: []string{"[truncated"},
+		},
+		{
+			name: "drops manifests whose kind can't be read",
+			manifests: []string{
+				"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web",
+				"kind: Secret\ndata:\n  password: c2VjcmV0\n\tbroken: [",
+			},
+			wantContains: []string{"Deployment"},
+			wantMissing:  []string{"Secret", "c2VjcmV0"},
 		},
 	}
 

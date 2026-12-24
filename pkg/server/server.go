@@ -168,7 +168,8 @@ func (s *Server) healthHandler() healthcheck.Handler {
 
 // adminHandler serves the endpoints meant for the kubelet, Prometheus and
 // operators, never for the internet: /live, /ready, /metrics and, if enabled,
-// /debug/pprof/.
+// /debug/pprof/. /debug/pprof/cmdline is left out: it serves the process
+// arguments.
 func (s *Server) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	health := s.healthHandler()
@@ -177,7 +178,6 @@ func (s *Server) adminHandler() http.Handler {
 	mux.Handle("GET /metrics", promhttp.Handler())
 	if s.ctr.Config.EnablePprof {
 		mux.HandleFunc("/debug/pprof/", pprof.Index)
-		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
