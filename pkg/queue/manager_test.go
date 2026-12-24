@@ -572,3 +572,37 @@ func TestDroppedRequestGetsErrorStatus(t *testing.T) {
 	rq.notifyDropped(context.Background(), []*CheckRequest{request})
 	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, rec.of("one"))
 }
+
+// supersedeIfHead cancels only the run it was started for, only while its
+// request still waits, and not once the queue is shutting down.
+func TestSupersedeIfHeadCancelsOnlyItsRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		run      uint64 // the run now in rq.running, the goroutine was started for run 1
+		pickedUp bool
+		shutdown bool
+		want     bool
+	}{
+		"its run, request waiting":             {run: 1, want: true},
+		"a later run of the same commit":       {run: 2},
+		"request already begun or skipped":     {run: 1, pickedUp: true},
+		"queue shutting down, request dropped": {run: 1, shutdown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := vcsmocks.NewMockClient(t)
+			client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("B", nil).Maybe()
+			cancelled := false
+			rq := &RepoQueue{
+				rootCtx: context.Background(),
+				done:    make(chan struct{}),
+				running: map[int]runningCheck{7: {sha: "A", run: tc.run, cancel: func(error) { cancelled = true }}},
+			}
+			if tc.shutdown {
+				close(rq.done)
+			}
+			request := &CheckRequest{PullRequest: prAt("B").PullRequest, Container: container.Container{VcsClient: client}, pickedUp: tc.pickedUp}
+
+			rq.supersedeIfHead(request, 1)
+			assert.Equal(t, tc.want, cancelled)
+		})
+	}
+}

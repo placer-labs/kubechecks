@@ -88,38 +88,57 @@ func (slowAggregator) AggregateReviews(ctx context.Context, _ map[string]string)
 	return "", ctx.Err()
 }
 
-// The deadline can pass while the AI reviews aggregate. The check then still
-// counts as timed out: the results are posted with the note, and the status
-// is an error.
+// The deadline can pass while the AI reviews aggregate, after every app has
+// finished. The check didn't time out then: its results are complete, so
+// they are posted without the note and with their own status, on a context
+// that outlives the deadline.
 func TestPublishWhenDeadlinePassesDuringAggregation(t *testing.T) {
-	var calls []string
 	client := vcsmocks.NewMockClient(t)
 	client.EXPECT().MaxCommentLength().Return(65000)
 	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
-	hasNote := func(chunks []string) bool { return len(chunks) == 1 && strings.Contains(chunks[0], "timed out") }
-	client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.MatchedBy(hasNote)).
-		Run(func(mock.Arguments) { calls = append(calls, "comment") }).Return(nil).Once()
-	client.On("UpdateMessage", liveCtx(), mock.Anything, 43, mock.MatchedBy(hasNote)).
-		Run(func(mock.Arguments) { calls = append(calls, "ai comment") }).Return(nil).Once()
-	client.On("CommitStatus", liveCtx(), mock.Anything, pkg.StateError).
-		Run(func(mock.Arguments) { calls = append(calls, "status") }).Return(nil).Once()
+	noNote := func(chunks []string) bool { return len(chunks) == 1 && !strings.Contains(chunks[0], "timed out") }
+	client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.MatchedBy(noNote)).Return(nil).Once()
+	client.On("UpdateMessage", liveCtx(), mock.Anything, 43, mock.MatchedBy(noNote)).Return(nil).Once()
+	client.On("CommitStatus", liveCtx(), mock.Anything, pkg.StateSuccess).Return(nil).Once()
 
+	note := msg.NewMessage("repo", 1, 42, client)
+	note.AddNewApp(context.Background(), "app")
+	note.AddToAppMessage(context.Background(), "app", msg.Result{State: pkg.StateSuccess, Summary: "diff"})
 	ce := &CheckEvent{
 		logger:          zerolog.Nop(),
 		pullRequest:     vcs.PullRequest{SHA: "abc"},
-		ctr:             container.Container{VcsClient: client, Config: config.ServerConfig{EnableAIReview: true}},
-		vcsNote:         msg.NewMessage("repo", 1, 42, client),
+		ctr:             container.Container{VcsClient: client, Config: config.ServerConfig{EnableAIReview: true, WorstAIReviewState: pkg.StateSuccess}},
+		vcsNote:         note,
 		aiNote:          &msg.Message{NoteID: 43},
 		aiReviewChecker: slowAggregator{},
-		aiReviewResults: []aiReviewAppResult{{AppName: "a"}, {AppName: "b"}},
+		aiReviewResults: []aiReviewAppResult{{AppName: "a", Result: msg.Result{State: pkg.StateSuccess}}, {AppName: "b", Result: msg.Result{State: pkg.StateSuccess}}},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	require.ErrorIs(t, ce.publish(ctx, time.Now()), context.DeadlineExceeded)
-	// the status goes first: a shutdown can't stop this report, and the pod
-	// may exit before the comments are done
-	assert.Equal(t, []string{"status", "comment", "ai comment"}, calls)
+	require.NoError(t, ce.publish(ctx, time.Now()))
+}
+
+// After a timeout the status goes first: a shutdown can't stop this report,
+// and the pod may exit before the comments are done.
+func TestTimedOutStatusIsSetFirst(t *testing.T) {
+	var calls []string
+	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().MaxCommentLength().Return(65000)
+	client.EXPECT().ToEmoji(mock.Anything).Return("").Maybe()
+	client.On("UpdateMessage", liveCtx(), mock.Anything, 42, mock.Anything).
+		Run(func(mock.Arguments) { calls = append(calls, "comment") }).Return(nil).Once()
+	client.On("CommitStatus", liveCtx(), mock.Anything, pkg.StateError).
+		Run(func(mock.Arguments) { calls = append(calls, "status") }).Return(nil).Once()
+
+	ce := &CheckEvent{
+		logger:      zerolog.Nop(),
+		pullRequest: vcs.PullRequest{SHA: "abc"},
+		ctr:         container.Container{VcsClient: client},
+		vcsNote:     msg.NewMessage("repo", 1, 42, client),
+	}
+	require.ErrorIs(t, ce.publish(timedOutCtx(t), time.Now()), context.DeadlineExceeded)
+	assert.Equal(t, []string{"status", "comment"}, calls)
 }
 
 // A queue cancel (a newer commit, or shutdown) still stops publishing.
@@ -138,4 +157,22 @@ func TestReportContextStopsOnQueueCancel(t *testing.T) {
 	defer stop()
 	time.Sleep(10 * time.Millisecond)
 	assert.NoError(t, reportCtx.Err(), "a timed-out check still gets to report")
+}
+
+// A check the queue has already cancelled posts nothing: settle reports it.
+func TestPublishAfterQueueCancelPostsNothing(t *testing.T) {
+	for _, cause := range []error{pkg.ErrCheckSuperseded, pkg.ErrShuttingDown} {
+		client := vcsmocks.NewMockClient(t) // strict: any call fails the test
+		ce := &CheckEvent{
+			logger:  zerolog.Nop(),
+			ctr:     container.Container{VcsClient: client},
+			vcsNote: msg.NewMessage("repo", 1, 42, client),
+			aiNote:  &msg.Message{NoteID: 43},
+		}
+		require.ErrorIs(t, ce.publish(cancelledBy(cause), time.Now()), cause)
+
+		reportCtx, stop := reportContext(cancelledBy(cause), false)
+		require.Error(t, reportCtx.Err(), "the report context is done at once")
+		stop()
+	}
 }
