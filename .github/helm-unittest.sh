@@ -5,6 +5,6 @@ echo "#######################"
 echo " helm-unittest.sh ${DIR}"
 echo "#######################"
 
-###############################################################################
-# We always use Helm 3 as Helm 2 is now deprecated
+# Runs under the Helm pinned in .tool-versions, with the helm-unittest plugin
+# installed by the helm ci workflow.
 helm unittest "${1}"
