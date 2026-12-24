@@ -38,7 +38,7 @@ func (a *ArgoClient) GetApplicationByName(ctx context.Context, name string) (*v1
 	resp, err := appClient.Get(ctx, &application.ApplicationQuery{Name: &name})
 	if err != nil {
 		telemetry.SetError(span, err, "Argo Get Application error")
-		return nil, fmt.Errorf("failed to retrieve the application: %v", err)
+		return nil, fmt.Errorf("failed to retrieve the application: %w", err)
 	}
 
 	return resp, nil
@@ -72,7 +72,7 @@ func (a *ArgoClient) GetKubernetesVersionByApplication(ctx context.Context, app 
 	clusterResponse, err := clusterClient.Get(ctx, clusterRequest)
 	if err != nil {
 		telemetry.SetError(span, err, "Argo Get Cluster error")
-		return "", fmt.Errorf("failed to retrieve the destination Kubernetes cluster: %v", err)
+		return "", fmt.Errorf("failed to retrieve the destination Kubernetes cluster: %w", err)
 	}
 
 	// Get Kubernetes version
@@ -105,7 +105,7 @@ func (a *ArgoClient) GetApplicationsByLabels(ctx context.Context, labels string)
 	resp, err := appClient.List(ctx, &application.ApplicationQuery{Selector: &labels})
 	if err != nil {
 		telemetry.SetError(span, err, "Argo List Application error")
-		return nil, fmt.Errorf("failed to retrieve applications from labels: %v", err)
+		return nil, fmt.Errorf("failed to retrieve applications from labels: %w", err)
 	}
 
 	return resp, nil

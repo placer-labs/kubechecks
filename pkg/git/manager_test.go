@@ -124,7 +124,8 @@ func TestPersistentConcurrentCloneAndCleanup(t *testing.T) {
 		wg.Go(func() {
 			for range 5 {
 				repo, err := rm.Clone(ctx, remote, branch)
-				if !assert.NoError(t, err) {
+				if err != nil {
+					t.Errorf("clone %s: %v", branch, err)
 					return
 				}
 				assert.DirExists(t, repo.Directory)

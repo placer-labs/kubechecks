@@ -50,13 +50,13 @@ func (d dummyFileInfo) Size() int64        { return 0 }
 func (d dummyFileInfo) Mode() fs.FileMode  { return 0 }
 func (d dummyFileInfo) ModTime() time.Time { return time.Time{} }
 func (d dummyFileInfo) IsDir() bool        { return d.isDir }
-func (d dummyFileInfo) Sys() interface{}   { return nil }
+func (d dummyFileInfo) Sys() any           { return nil }
 
 func TestProcessDir(t *testing.T) {
 	t.Run("NoKustomization", func(t *testing.T) {
 		sourceFS := fstest.MapFS{}
 		files, dirs, err := ProcessKustomizationFile(sourceFS, filepath.Join("testdir", "kustomization.yaml"))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Empty(t, files)
 		assert.Equal(t, []string{"testdir"}, dirs)
 	})
@@ -178,7 +178,7 @@ patchesStrategicMerge:
 		}
 
 		files, _, err := ProcessKustomizationFile(sourceFS, filepath.Join("testdir", "kustomization.yaml"))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, []string{"testdir/kustomization.yaml"}, files)
 	})
 
@@ -228,7 +228,7 @@ resources:
 		}
 
 		_, _, err := ProcessKustomizationFile(sourceFS, filepath.Join("testdir", "kustomization.yaml"))
-		assert.Error(t, err)
+		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to stat testdir/missing-resource.yaml")
 	})
 
@@ -258,7 +258,7 @@ dummy:
 		}
 
 		files, _, err := ProcessKustomizationFile(sourceFS, filepath.Join("testdir", "kustomization.yaml"))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Contains(t, files, "testdir/values-dummy.yaml")
 	})
 }

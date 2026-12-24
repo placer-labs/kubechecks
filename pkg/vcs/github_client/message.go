@@ -11,7 +11,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/shurcooL/githubv4"
 
-	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 	"github.com/zapier/kubechecks/telemetry"
@@ -213,9 +212,9 @@ func (c *Client) TidyOutdatedComments(ctx context.Context, pr vcs.PullRequest) e
 
 	var allComments []*github.IssueComment
 	opts := &github.IssueListCommentsOptions{
-		Sort:        pkg.Pointer("created"),
-		Direction:   pkg.Pointer("asc"),
-		ListOptions: github.ListOptions{PerPage: 100},
+		Sort:      new("created"),
+		Direction: new("asc"),
+		PerPage:   100,
 	}
 
 	for comment, err := range c.googleClient.Issues.ListCommentsIter(ctx, pr.Owner, pr.Name, pr.CheckID, opts) {

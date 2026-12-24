@@ -215,7 +215,7 @@ func (rm *PersistentRepoManager) GetOrCloneRepo(ctx context.Context, cloneURL, b
 	repoKey := generateRepoKey(cloneURL)
 
 	// Use singleflight to prevent duplicate clones for the same repo
-	result, err, _ := rm.cloneGroup.Do(repoKey, func() (interface{}, error) {
+	result, err, _ := rm.cloneGroup.Do(repoKey, func() (any, error) {
 		// Check if repo already exists in cache
 		rm.lock.RLock()
 		pr, exists := rm.repos[repoKey]

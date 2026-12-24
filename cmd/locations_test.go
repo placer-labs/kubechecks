@@ -42,13 +42,12 @@ func TestMaybeCloneGitUrl_NonGitUrl(t *testing.T) {
 	}
 
 	for _, tc := range testcases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			fc := &fakeCloner{result: nil, err: nil}
 			actual, err := maybeCloneGitUrl(ctx, fc, time.Duration(0), tc.input, testUsername)
 			require.NoError(t, err)
-			assert.Equal(t, "", fc.branchName)
-			assert.Equal(t, "", fc.cloneUrl)
+			assert.Empty(t, fc.branchName)
+			assert.Empty(t, fc.cloneUrl)
 			assert.Equal(t, tc.input, actual)
 		})
 	}
@@ -136,7 +135,6 @@ func TestMaybeCloneGitUrl_HappyPath(t *testing.T) {
 	}
 
 	for _, tc := range testcases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			fc := &fakeCloner{result: &git.Repo{Directory: testRoot}, err: nil}
 			actual, err := maybeCloneGitUrl(ctx, fc, time.Duration(0), tc.input, testUsername)
@@ -164,12 +162,11 @@ func TestMaybeCloneGitUrl_URLError(t *testing.T) {
 	}
 
 	for _, tc := range testcases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			fc := &fakeCloner{result: &git.Repo{Directory: testRoot}, err: nil}
 			result, err := maybeCloneGitUrl(ctx, fc, time.Duration(0), tc.input, testUsername)
 			require.ErrorContains(t, err, tc.expected)
-			require.Equal(t, "", result)
+			require.Empty(t, result)
 		})
 	}
 }
@@ -188,7 +185,6 @@ func TestMaybeCloneGitUrl_CloneError(t *testing.T) {
 	}
 
 	for _, tc := range testcases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			ctx, cancel := context.WithCancel(ctx)
@@ -197,7 +193,7 @@ func TestMaybeCloneGitUrl_CloneError(t *testing.T) {
 			fc := &fakeCloner{result: &git.Repo{Directory: testRoot}, err: tc.cloneError}
 			result, err := maybeCloneGitUrl(ctx, fc, time.Duration(0), tc.input, testUsername)
 			require.ErrorContains(t, err, tc.expected)
-			require.Equal(t, "", result)
+			require.Empty(t, result)
 		})
 	}
 }

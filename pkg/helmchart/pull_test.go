@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	godigest "github.com/opencontainers/go-digest"
-	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,10 +125,10 @@ func newFakeOCIRegistry(t *testing.T, repository, auth string, md *chart.Metadat
 	config, err := json.Marshal(md)
 	require.NoError(t, err)
 	manifest, err := json.Marshal(ocispec.Manifest{
-		Versioned: specs.Versioned{SchemaVersion: 2},
-		MediaType: ocispec.MediaTypeImageManifest,
-		Config:    ocispec.Descriptor{MediaType: registry.ConfigMediaType, Digest: godigest.FromBytes(config), Size: int64(len(config))},
-		Layers:    []ocispec.Descriptor{{MediaType: registry.ChartLayerMediaType, Digest: godigest.FromBytes(chartBytes), Size: int64(len(chartBytes))}},
+		SchemaVersion: 2,
+		MediaType:     ocispec.MediaTypeImageManifest,
+		Config:        ocispec.Descriptor{MediaType: registry.ConfigMediaType, Digest: godigest.FromBytes(config), Size: int64(len(config))},
+		Layers:        []ocispec.Descriptor{{MediaType: registry.ChartLayerMediaType, Digest: godigest.FromBytes(chartBytes), Size: int64(len(chartBytes))}},
 	})
 	require.NoError(t, err)
 	return &fakeOCIRegistry{

@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/config"
@@ -109,7 +109,7 @@ func TestNoteCallsHonourContextWhenGitLabHangs(t *testing.T) {
 			go func() { done <- call(ctx) }()
 			select {
 			case err := <-done:
-				assert.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
 			case <-time.After(5 * time.Second):
 				t.Fatal("call ignored its context deadline")
 			}
@@ -152,7 +152,10 @@ func TestCommitStatusNameAndLink(t *testing.T) {
 			var sent gitlab.SetCommitStatusOptions
 			c := newTestStatusClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if strings.Contains(r.URL.Path, "/statuses/") {
-					require.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
+					if err := json.NewDecoder(r.Body).Decode(&sent); !assert.NoError(t, err) {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
 					_, _ = w.Write([]byte(`{}`))
 					return
 				}

@@ -23,7 +23,7 @@ func ghResponse(code int) *github.Response {
 }
 
 func headPR(sha string) *github.PullRequest {
-	return &github.PullRequest{Head: &github.PullRequestBranch{SHA: github.Ptr(sha)}}
+	return &github.PullRequest{Head: &github.PullRequestBranch{SHA: new(sha)}}
 }
 
 var readPR = vcs.PullRequest{Owner: "owner", Name: "repo", CheckID: 7}
@@ -68,7 +68,7 @@ func TestGetPullRequestDoesNotRetryClientErrors(t *testing.T) {
 
 func rateLimited(retryAfter time.Duration) (*github.Response, *github.AbuseRateLimitError) {
 	resp := &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/pulls/7"}}}
-	return &github.Response{Response: resp}, &github.AbuseRateLimitError{Response: resp, RetryAfter: github.Ptr(retryAfter)}
+	return &github.Response{Response: resp}, &github.AbuseRateLimitError{Response: resp, RetryAfter: new(retryAfter)}
 }
 
 // A rate limit too long to wait out fails at once.
@@ -144,7 +144,7 @@ func TestPullRequestReadersRetry(t *testing.T) {
 	}
 
 	t.Run("replan comment", func(t *testing.T) {
-		mockPR := flaky(t, 9, &github.PullRequest{Number: github.Ptr(9), Head: &github.PullRequestBranch{SHA: github.Ptr("abc")}})
+		mockPR := flaky(t, 9, &github.PullRequest{Number: new(9), Head: &github.PullRequestBranch{SHA: new("abc")}})
 		c := &Client{
 			cfg:          config.ServerConfig{ReplanCommentMessage: "kubechecks again"},
 			googleClient: &GClient{PullRequests: mockPR},
@@ -158,9 +158,9 @@ func TestPullRequestReadersRetry(t *testing.T) {
 
 	t.Run("archive download", func(t *testing.T) {
 		mockPR := flaky(t, 7, &github.PullRequest{
-			Head:           &github.PullRequestBranch{SHA: github.Ptr("abc")},
-			MergeCommitSHA: github.Ptr("merge"),
-			Mergeable:      github.Ptr(true),
+			Head:           &github.PullRequestBranch{SHA: new("abc")},
+			MergeCommitSHA: new("merge"),
+			Mergeable:      new(true),
 		})
 		c := &Client{googleClient: &GClient{PullRequests: mockPR}, readRetry: fastRetry, archiveRetry: fastRetry}
 		pr := readPR

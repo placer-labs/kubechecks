@@ -241,9 +241,7 @@ func TestAgent_Run_ToolPanic(t *testing.T) {
 	}
 	explode := NewTool("explode", "Panics", json.RawMessage(`{"type":"object","properties":{}}`),
 		func(context.Context, json.RawMessage) (string, error) {
-			var m map[string]int
-			m["boom"]++ // nil map write
-			return "", nil
+			panic("boom")
 		},
 	)
 

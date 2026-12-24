@@ -54,3 +54,6 @@ jobs:
 
       - name: Run tests
         run: make test
+
+      - name: Run govulncheck
+        run: make vulncheck

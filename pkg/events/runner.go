@@ -34,19 +34,17 @@ func newRunner(
 	repo *git.Repo,
 ) *Runner {
 	return &Runner{
-		Request: checks.Request{
-			App:               app,
-			AppName:           appName,
-			Container:         ctr,
-			JsonManifests:     jsonManifests,
-			KubernetesVersion: k8sVersion,
-			Log:               logger,
-			Note:              note,
-			QueueApp:          queueApp,
-			RemoveApp:         removeApp,
-			Repo:              repo,
-			YamlManifests:     yamlManifests,
-		},
+		App:               app,
+		AppName:           appName,
+		Container:         ctr,
+		JsonManifests:     jsonManifests,
+		KubernetesVersion: k8sVersion,
+		Log:               logger,
+		Note:              note,
+		QueueApp:          queueApp,
+		RemoveApp:         removeApp,
+		Repo:              repo,
+		YamlManifests:     yamlManifests,
 	}
 }
 

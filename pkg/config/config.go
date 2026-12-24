@@ -150,7 +150,7 @@ func New() (ServerConfig, error) {
 
 func NewWithViper(v *viper.Viper) (ServerConfig, error) {
 	var cfg ServerConfig
-	if err := v.Unmarshal(&cfg, viper.DecodeHook(func(in reflect.Type, out reflect.Type, value interface{}) (interface{}, error) {
+	if err := v.Unmarshal(&cfg, viper.DecodeHook(func(in reflect.Type, out reflect.Type, value any) (any, error) {
 		if in.String() == "string" && out.String() == "zerolog.Level" {
 			input := value.(string)
 			return zerolog.ParseLevel(input)

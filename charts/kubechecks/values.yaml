@@ -151,9 +151,10 @@ deployment:
   # 8080, the webhook port.
   adminPort: 8081
 
-  # Go pprof profiles on the admin port. Any pod that can reach the pod IP can
-  # fetch them (including the command line), so enable it only while
-  # debugging, or restrict the port with a NetworkPolicy. For example:
+  # Go pprof profiles on the admin port (index, profile, symbol, trace and the
+  # named profiles; /debug/pprof/cmdline is not served). Any pod that can
+  # reach the pod IP can fetch them, so enable it only while debugging, or
+  # restrict the port with a NetworkPolicy. For example:
   #   kubectl port-forward deploy/kubechecks 8081 &
   #   go tool pprof http://localhost:8081/debug/pprof/heap
   pprof:

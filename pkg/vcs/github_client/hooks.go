@@ -13,7 +13,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
-	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -125,17 +124,17 @@ func (c *Client) CreateHook(ctx context.Context, ownerAndRepoName, webhookUrl, w
 		return errors.Wrap(err, "failed to parse repo url")
 	}
 	_, resp, err := c.googleClient.Repositories.CreateHook(ctx, owner, repoName, &github.Hook{
-		Active: pkg.Pointer(true),
+		Active: new(true),
 		Config: &github.HookConfig{
-			ContentType: pkg.Pointer("json"),
-			InsecureSSL: pkg.Pointer("0"),
-			URL:         pkg.Pointer(webhookUrl),
-			Secret:      pkg.Pointer(webhookSecret),
+			ContentType: new("json"),
+			InsecureSSL: new("0"),
+			URL:         new(webhookUrl),
+			Secret:      new(webhookSecret),
 		},
 		Events: []string{
 			"pull_request", "issue_comment",
 		},
-		Name: pkg.Pointer("web"),
+		Name: new("web"),
 	})
 	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		statusCode := 0

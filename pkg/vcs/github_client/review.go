@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-github/v93/github"
 	"github.com/rs/zerolog/log"
 
-	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -69,7 +68,7 @@ func (c *Client) PostReviewSuggestions(ctx context.Context, pr vcs.PullRequest, 
 	review := &github.PullRequestReviewRequest{
 		CommitID: &pr.SHA,
 		Event:    &event,
-		Body:     pkg.Pointer(summary),
+		Body:     new(summary),
 		Comments: comments,
 	}
 
@@ -98,9 +97,9 @@ type existingComment struct {
 func (c *Client) listExistingReviewComments(ctx context.Context, pr vcs.PullRequest) ([]existingComment, error) {
 	var all []existingComment
 	opts := &github.PullRequestListCommentsOptions{
-		Sort:        "created",
-		Direction:   "desc",
-		ListOptions: github.ListOptions{PerPage: 100},
+		Sort:      "created",
+		Direction: "desc",
+		PerPage:   100,
 	}
 
 	for comment, err := range c.googleClient.PullRequests.ListCommentsIter(ctx, pr.Owner, pr.Name, pr.CheckID, opts) {

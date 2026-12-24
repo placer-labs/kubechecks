@@ -50,12 +50,10 @@ func (r retryConfig) withDefaults(maxRetries int, initialBackoff, maxBackoff tim
 const maxRateLimitWait = 2 * time.Minute
 
 func rateLimitWait(err error) (time.Duration, bool) {
-	var abuse *github.AbuseRateLimitError
-	if errors.As(err, &abuse) {
+	if abuse, ok := errors.AsType[*github.AbuseRateLimitError](err); ok {
 		return abuse.GetRetryAfter(), true
 	}
-	var rateLimit *github.RateLimitError
-	if errors.As(err, &rateLimit) {
+	if rateLimit, ok := errors.AsType[*github.RateLimitError](err); ok {
 		return time.Until(rateLimit.Rate.Reset.Time), true
 	}
 	return 0, false

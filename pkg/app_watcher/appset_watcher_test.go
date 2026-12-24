@@ -25,7 +25,7 @@ func initTestObjectsForAppSets(t *testing.T) *ApplicationSetWatcher {
 
 	// set up the fake Application client set and informer.
 	testApp1 := &v1alpha1.ApplicationSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-1", Namespace: "default"},
+		Name: "test-app-1", Namespace: "default",
 		Spec: v1alpha1.ApplicationSetSpec{
 			Template: v1alpha1.ApplicationSetTemplate{
 				Spec: v1alpha1.ApplicationSpec{
@@ -38,7 +38,7 @@ func initTestObjectsForAppSets(t *testing.T) *ApplicationSetWatcher {
 		},
 	}
 	testApp2 := &v1alpha1.ApplicationSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-2", Namespace: "default"},
+		Name: "test-app-2", Namespace: "default",
 		Spec: v1alpha1.ApplicationSetSpec{
 			Template: v1alpha1.ApplicationSetTemplate{
 				Spec: v1alpha1.ApplicationSpec{
@@ -66,8 +66,7 @@ func initTestObjectsForAppSets(t *testing.T) *ApplicationSetWatcher {
 func TestApplicationSetWatcher_OnApplicationAdded(t *testing.T) {
 	appWatcher := initTestObjectsForAppSets(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	go appWatcher.Run(ctx)
 
@@ -76,7 +75,7 @@ func TestApplicationSetWatcher_OnApplicationAdded(t *testing.T) {
 	assert.Equal(t, 2, appWatcher.vcsToArgoMap.AppSetRepoCount())
 
 	_, err := appWatcher.applicationClientset.ArgoprojV1alpha1().ApplicationSets("default").Create(ctx, &v1alpha1.ApplicationSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-3", Namespace: "default"},
+		Name: "test-app-3", Namespace: "default",
 		Spec: v1alpha1.ApplicationSetSpec{
 			Template: v1alpha1.ApplicationSetTemplate{
 				Spec: v1alpha1.ApplicationSpec{
@@ -99,14 +98,13 @@ func TestApplicationSetWatcher_OnApplicationAdded(t *testing.T) {
 func TestApplicationSetWatcher_OnApplicationUpdated(t *testing.T) {
 	ctrl := initTestObjectsForAppSets(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	go ctrl.Run(ctx)
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, ctrl.vcsToArgoMap.AppSetRepoCount(), 2)
+	assert.Equal(t, 2, ctrl.vcsToArgoMap.AppSetRepoCount())
 
 	oldAppDirectory := ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo.git")
 	newAppDirectory := ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo-3.git")
@@ -114,7 +112,7 @@ func TestApplicationSetWatcher_OnApplicationUpdated(t *testing.T) {
 	assert.Equal(t, 0, newAppDirectory.Count())
 	//
 	_, err := ctrl.applicationClientset.ArgoprojV1alpha1().ApplicationSets("default").Update(ctx, &v1alpha1.ApplicationSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-1", Namespace: "default"},
+		Name: "test-app-1", Namespace: "default",
 		Spec: v1alpha1.ApplicationSetSpec{
 			Template: v1alpha1.ApplicationSetTemplate{
 				Spec: v1alpha1.ApplicationSpec{
@@ -132,15 +130,14 @@ func TestApplicationSetWatcher_OnApplicationUpdated(t *testing.T) {
 	time.Sleep(time.Second * 1)
 	oldAppDirectory = ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo.git")
 	newAppDirectory = ctrl.vcsToArgoMap.GetAppSetsInRepo("https://gitlab.com/test/repo-3.git")
-	assert.Equal(t, oldAppDirectory.Count(), 0)
-	assert.Equal(t, newAppDirectory.Count(), 1)
+	assert.Equal(t, 0, oldAppDirectory.Count())
+	assert.Equal(t, 1, newAppDirectory.Count())
 }
 
 func TestApplicationSetWatcher_OnApplicationDEleted(t *testing.T) {
 	ctrl := initTestObjectsForAppSets(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	go ctrl.Run(ctx)
 
@@ -164,7 +161,7 @@ func TestApplicationSetWatcher_OnApplicationDEleted(t *testing.T) {
 func Test_CanProcessAppSet(t *testing.T) {
 	tests := []struct {
 		name                     string
-		resource                 interface{}
+		resource                 any
 		expectedApp              *v1alpha1.ApplicationSet
 		returnApp, canProcessApp bool
 	}{
@@ -260,7 +257,6 @@ func Test_CanProcessAppSet(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			app, canProcess := canProcessAppSet(tc.resource)
 

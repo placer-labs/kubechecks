@@ -10,7 +10,6 @@ import (
 	"github.com/zapier/kubechecks/pkg/git"
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 func TestAppSetDirectory_ProcessApp(t *testing.T) {
@@ -124,14 +123,10 @@ spec:
 			},
 			expected: []v1alpha1.ApplicationSet{
 				{
-					TypeMeta: metav1.TypeMeta{
-						APIVersion: "argoproj.io/v1alpha1",
-						Kind:       "ApplicationSet",
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "httpdump",
-						Namespace: "kubechecks",
-					},
+					APIVersion: "argoproj.io/v1alpha1",
+					Kind:       "ApplicationSet",
+					Name:       "httpdump",
+					Namespace:  "kubechecks",
 					Spec: v1alpha1.ApplicationSetSpec{
 						Template: v1alpha1.ApplicationSetTemplate{
 							ApplicationSetTemplateMeta: v1alpha1.ApplicationSetTemplateMeta{
@@ -155,7 +150,7 @@ spec:
 								Project: "default",
 								SyncPolicy: &v1alpha1.SyncPolicy{
 									Automated: &v1alpha1.SyncPolicyAutomated{
-										Prune: ptr.To(true),
+										Prune: new(true),
 									},
 									SyncOptions: []string{"CreateNamespace=true"},
 								},

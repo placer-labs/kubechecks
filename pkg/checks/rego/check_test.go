@@ -22,7 +22,7 @@ func mustWrite(t *testing.T, filePath, content string) {
 	require.NoError(t, err)
 }
 
-type yamlMap map[string]interface{}
+type yamlMap map[string]any
 
 func TestHappyPath(t *testing.T) {
 	t.Parallel()
@@ -157,10 +157,8 @@ warn contains msg if {
 	}
 
 	for _, tc := range testcases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			policiesPath, err := os.MkdirTemp("", "kubechecks-test-policies-")
-			require.NoError(t, err)
+			policiesPath := t.TempDir()
 
 			mustWrite(t, filepath.Join(policiesPath, "policy.rego"), tc.policy)
 
@@ -194,8 +192,7 @@ warn contains msg if {
 func TestEmptyManifests(t *testing.T) {
 	t.Parallel()
 
-	policiesPath, err := os.MkdirTemp("", "kubechecks-test-policies-")
-	require.NoError(t, err)
+	policiesPath := t.TempDir()
 
 	// Write a basic policy
 	policy := `package tests
