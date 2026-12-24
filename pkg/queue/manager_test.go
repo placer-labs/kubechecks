@@ -481,7 +481,7 @@ func TestSupersedeIfHeadCancelsOnlyItsRun(t *testing.T) {
 		shutdown bool
 		want     bool
 	}{
-		"its run, request waiting":            {run: 1, want: true},
+		"its run, request waiting":             {run: 1, want: true},
 		"a later run of the same commit":       {run: 2},
 		"request already begun or skipped":     {run: 1, pickedUp: true},
 		"queue shutting down, request dropped": {run: 1, shutdown: true},
