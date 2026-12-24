@@ -3,7 +3,6 @@ package gitlab_client
 import (
 	"context"
 	"fmt"
-	"time"
 
 	gitlab "gitlab.com/gitlab-org/api/client-go"
 
@@ -38,38 +37,14 @@ func (c *Client) ListOpenPullRequests(ctx context.Context, repo string) ([]vcs.P
 	return prs, nil
 }
 
-// GetCommitStatus returns the latest status this instance set on the merge
+// HasCommitStatus reports whether this instance set a status on the merge
 // request's head commit.
-func (c *Client) GetCommitStatus(ctx context.Context, pr vcs.PullRequest) (vcs.CheckStatus, error) {
+func (c *Client) HasCommitStatus(ctx context.Context, pr vcs.PullRequest) (bool, error) {
 	statuses, _, err := c.c.Commits.GetCommitStatuses(pr.FullName, pr.SHA, &gitlab.GetCommitStatusesOptions{
 		Name: new(vcs.StatusContext(pr.Config.Identifier)),
 	}, gitlab.WithContext(ctx))
 	if err != nil {
-		return vcs.CheckStatus{}, fmt.Errorf("failed to get statuses of %s: %w", pr.SHA, err)
+		return false, fmt.Errorf("failed to get statuses of %s: %w", pr.SHA, err)
 	}
-	var latest *gitlab.CommitStatus
-	for _, status := range statuses {
-		if latest == nil || statusTime(status).After(statusTime(latest)) {
-			latest = status
-		}
-	}
-	if latest == nil {
-		return vcs.CheckStatus{}, nil
-	}
-	return vcs.CheckStatus{
-		Found:     true,
-		Pending:   latest.Status == "pending" || latest.Status == "running",
-		UpdatedAt: statusTime(latest),
-	}, nil
-}
-
-// statusTime is when a status last changed.
-func statusTime(status *gitlab.CommitStatus) time.Time {
-	var t time.Time
-	for _, at := range []*time.Time{status.CreatedAt, status.StartedAt, status.FinishedAt} {
-		if at != nil && at.After(t) {
-			t = *at
-		}
-	}
-	return t
+	return len(statuses) > 0, nil
 }

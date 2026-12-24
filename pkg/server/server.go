@@ -122,11 +122,11 @@ func (s *Server) BeginShutdown() {
 // connection.
 func (s *Server) Shutdown(ctx context.Context) error {
 	log.Info().Msg("shutting down server")
-	s.BeginShutdown()
-
 	// Hand the lease over now, so another replica takes on the startup
-	// tasks while this one drains.
+	// tasks while this one drains. Setting shuttingDown under the lock keeps
+	// an election from starting after this.
 	s.mu.Lock()
+	s.BeginShutdown()
 	stopElection := s.stopElection
 	s.mu.Unlock()
 	if stopElection != nil {

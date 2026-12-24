@@ -3,7 +3,6 @@ package github_client
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
@@ -48,26 +47,25 @@ func TestListOpenPullRequests(t *testing.T) {
 	}
 }
 
-func TestGetCommitStatus(t *testing.T) {
-	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+func TestHasCommitStatus(t *testing.T) {
 	status := func(context, state string) *github.RepoStatus {
-		return &github.RepoStatus{Context: new(context), State: new(state), UpdatedAt: &github.Timestamp{Time: at}}
+		return &github.RepoStatus{Context: new(context), State: new(state)}
 	}
 	for name, tc := range map[string]struct {
 		statuses []*github.RepoStatus
-		want     vcs.CheckStatus
+		want     bool
 	}{
-		"none":           {[]*github.RepoStatus{status("ci", "success")}, vcs.CheckStatus{}},
-		"pending":        {[]*github.RepoStatus{status("ci", "success"), status("kubechecks (e2e)", "pending")}, vcs.CheckStatus{Found: true, Pending: true, UpdatedAt: at}},
-		"newest wins":    {[]*github.RepoStatus{status("kubechecks (e2e)", "success"), status("kubechecks (e2e)", "pending")}, vcs.CheckStatus{Found: true, UpdatedAt: at}},
-		"other instance": {[]*github.RepoStatus{status("kubechecks", "pending")}, vcs.CheckStatus{}},
+		"none":           {[]*github.RepoStatus{status("ci", "success")}, false},
+		"pending":        {[]*github.RepoStatus{status("ci", "success"), status("kubechecks (e2e)", "pending")}, true},
+		"final":          {[]*github.RepoStatus{status("kubechecks (e2e)", "success")}, true},
+		"other instance": {[]*github.RepoStatus{status("kubechecks", "pending")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repos := githubMocks.NewMockRepositoriesServices(t)
 			repos.On("ListStatusesIter", mock.Anything, "owner", "repo", "aaa", mock.Anything).Return(seqOf(tc.statuses, nil)).Once()
 			c := &Client{googleClient: &GClient{Repositories: repos}}
 
-			got, err := c.GetCommitStatus(context.Background(), vcs.PullRequest{Owner: "owner", Name: "repo", SHA: "aaa", Config: config.ServerConfig{Identifier: "e2e"}})
+			got, err := c.HasCommitStatus(context.Background(), vcs.PullRequest{Owner: "owner", Name: "repo", SHA: "aaa", Config: config.ServerConfig{Identifier: "e2e"}})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})

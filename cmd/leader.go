@@ -1,12 +1,12 @@
 package cmd
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
@@ -42,10 +42,25 @@ func newLeaseLock(cfg config.ServerConfig) (resourcelock.Interface, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the pod name: %w", err)
 	}
-	name := cmp.Or(cfg.LeaderElectionLeaseName, "kubechecks")
+	name := leaseName(cfg)
+	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
+		return nil, fmt.Errorf("lease name %q is not valid, set leader-election-lease-name: %s", name, strings.Join(errs, "; "))
+	}
 	if namespace == "" {
 		return nil, errors.New("leader election needs a namespace")
 	}
 	return resourcelock.New(resourcelock.LeasesResourceLock, namespace, name,
 		clientset.CoreV1(), clientset.CoordinationV1(), resourcelock.ResourceLockConfig{Identity: identity})
+}
+
+// leaseName is the configured Lease name or, by default, one per instance.
+func leaseName(cfg config.ServerConfig) string {
+	switch {
+	case cfg.LeaderElectionLeaseName != "":
+		return cfg.LeaderElectionLeaseName
+	case cfg.Identifier != "":
+		return "kubechecks-" + strings.ToLower(cfg.Identifier)
+	default:
+		return "kubechecks"
+	}
 }

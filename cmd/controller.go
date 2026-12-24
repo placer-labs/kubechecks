@@ -234,10 +234,9 @@ func init() {
 		newBoolOpts().withDefault(true))
 	boolFlag(flags, "ensure-webhooks", "Ensure that webhooks are created in repositories referenced by argo.")
 	boolFlag(flags, "leader-election", "Run webhook registration and the startup catch-up on one replica only, the holder of a Lease. Turn it on when running more than one replica. Needs a Role that allows managing Leases in the pod's namespace.")
-	stringFlag(flags, "leader-election-lease-name", "Name of the Lease used for leader election.",
-		newStringOpts().withDefault("kubechecks"))
+	stringFlag(flags, "leader-election-lease-name", "Name of the Lease used for leader election. Defaults to 'kubechecks', or 'kubechecks-<identifier>' with an identifier, so instances in one namespace don't share it.")
 	stringFlag(flags, "leader-election-namespace", "Namespace of the Lease used for leader election. Defaults to the pod's namespace.")
-	stringSliceFlag(flags, "catchup-repos", "Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down, at most half the repo queue per repository. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off. With more than one replica, turn on leader election so only one runs it. It reads the status of this instance's identifier, so give each instance on the same repositories its own identifier.")
+	stringSliceFlag(flags, "catchup-repos", "Repositories whose open pull requests are checked at startup when their head commit has no status from this instance, such as those whose webhooks arrived while kubechecks was down. A commit with any status, pending included, is left alone. At most half the repo queue per repository. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off. Every replica runs it, or with leader election only the leader. It reads the status of this instance's identifier, so give each instance on the same repositories its own identifier.")
 	stringFlag(flags, "repo-refresh-interval", "Interval between static repo refreshes (for schemas and policies).",
 		newStringOpts().withDefault("5m"))
 

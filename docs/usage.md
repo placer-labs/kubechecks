@@ -140,7 +140,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_ARGOCD_SERVER_SIDE_DIFF`|Ask the ArgoCD API to compute diffs with a server-side apply dry run, so fields set by defaulting or mutating webhooks stop showing as changes.|`false`|
 |`KUBECHECKS_ARGOCD_SERVER_SIDE_DIFF_CONCURRENCY`|Maximum concurrent server-side diff batches per application.|`4`|
 |`KUBECHECKS_ARGOCD_SERVER_SIDE_DIFF_MAX_BATCH_KB`|Maximum server-side diff request batch size in KB.|`250`|
-|`KUBECHECKS_CATCHUP_REPOS`|Repositories whose open pull requests are checked at startup when their head commit has no result from this instance, such as those whose webhooks arrived while kubechecks was down, at most half the repo queue per repository. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off. With more than one replica, turn on leader election so only one runs it. It reads the status of this instance's identifier, so give each instance on the same repositories its own identifier.|`[]`|
+|`KUBECHECKS_CATCHUP_REPOS`|Repositories whose open pull requests are checked at startup when their head commit has no status from this instance, such as those whose webhooks arrived while kubechecks was down. A commit with any status, pending included, is left alone. At most half the repo queue per repository. A comma-separated list of clone urls (https or ssh) or 'owner/repo' paths. Empty turns it off. Every replica runs it, or with leader election only the leader. It reads the status of this instance's identifier, so give each instance on the same repositories its own identifier.|`[]`|
 |`KUBECHECKS_CHART_CACHE_DIR`|Directory for caching downloaded Helm charts for AI review.|`/tmp/kubechecks/charts`|
 |`KUBECHECKS_CHECK_TIMEOUT`|Maximum time a single PR check may run before it is cancelled. 0 disables the limit.|`15m0s`|
 |`KUBECHECKS_ENABLE_AI_DIFF_SUMMARY`|Enable AI-powered diff summary. Requires openai-api-token or anthropic-api-key.|`false`|
@@ -162,7 +162,7 @@ The full list of supported environment variables is described below:
 |`KUBECHECKS_KUBERNETES_TYPE`|Kubernetes Type One of eks, or local.|`local`|
 |`KUBECHECKS_LABEL_FILTER`|(Optional) If set, The label that must be set on an MR (as "kubechecks:<value>") for kubechecks to process the merge request webhook. Adding that label to an open MR checks it right away.||
 |`KUBECHECKS_LEADER_ELECTION`|Run webhook registration and the startup catch-up on one replica only, the holder of a Lease. Turn it on when running more than one replica. Needs a Role that allows managing Leases in the pod's namespace.|`false`|
-|`KUBECHECKS_LEADER_ELECTION_LEASE_NAME`|Name of the Lease used for leader election.|`kubechecks`|
+|`KUBECHECKS_LEADER_ELECTION_LEASE_NAME`|Name of the Lease used for leader election.||
 |`KUBECHECKS_LEADER_ELECTION_NAMESPACE`|Namespace of the Lease used for leader election.||
 |`KUBECHECKS_LOG_LEVEL`|Set the log output level. One of error, warn, info, debug, trace.|`info`|
 |`KUBECHECKS_MAX_COMMENTS_PER_CHECK`|Maximum number of comments posted per check run, 1 to 999. What does not fit is left out of the report, with a warning.|`999`|

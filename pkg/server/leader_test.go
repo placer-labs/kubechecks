@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
@@ -35,7 +36,7 @@ func newReplica(t *testing.T, clientset *fake.Clientset, identity string, releas
 	client.On("ListOpenPullRequests", mock.Anything, "owner/repo").
 		Run(func(mock.Arguments) { r.catchUps.Add(1) }).
 		Return([]vcs.PullRequest{{CloneURL: "https://github.com/owner/repo.git", CheckID: 1, SHA: "abc"}}, nil).Maybe()
-	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(vcs.CheckStatus{}, nil).Maybe()
+	client.On("HasCommitStatus", mock.Anything, mock.Anything).Return(false, nil).Maybe()
 	client.On("CommitStatus", mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe() // "queued"
 
 	cfg := config.ServerConfig{CatchupRepos: []string{"owner/repo"}, CheckTimeout: time.Hour}
@@ -104,4 +105,24 @@ func TestStartupTasksWithoutLeaderElection(t *testing.T) {
 	assert.Nil(t, r.srv.stopElection)
 	close(release)
 	require.NoError(t, <-r.checkDone)
+}
+
+// A replica told to shut down before Start reached the election never joins
+// it, so it can't take the lease on its way out.
+func TestNoElectionAfterShutdown(t *testing.T) {
+	clientset := fake.NewClientset()
+	r := newReplica(t, clientset, "a", make(chan struct{}))
+	t.Cleanup(func() {
+		if r.srv.stopElection != nil {
+			r.stop()
+		}
+	})
+	r.srv.BeginShutdown()
+	r.srv.runStartupTasks(context.Background())
+
+	time.Sleep(500 * time.Millisecond) // several retry periods
+	assert.Zero(t, r.catchUps.Load())
+	leases, err := clientset.CoordinationV1().Leases("kubechecks").List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, leases.Items, "no lease taken")
 }

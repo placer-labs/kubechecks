@@ -34,27 +34,30 @@ func (s *Server) runStartupTasks(ctx context.Context) {
 				log.Warn().Err(err).Msg("failed to create webhooks")
 			}
 		}()
-		go s.newCatchUp(0).run(ctx)
+		go s.newCatchUp().run(ctx)
 		return
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Shutdown may have run already, before Start got here: don't take the
+	// lease on the way out.
+	if s.shuttingDown.Load() {
+		cancel()
+		return
+	}
 	s.stopElection = cancel
-	s.mu.Unlock()
 	go s.lead(ctx)
 }
 
 // lead takes part in the election until ctx ends. The leader runs the startup
 // tasks once per term. Losing the lease stops only those: checks run under
 // the queue's own context, so the ones in flight carry on.
+//
+// A replica that restarts while another holds the lease runs no catch-up:
+// the webhooks it would have missed went to the replicas still up.
 func (s *Server) lead(ctx context.Context) {
-	// Checks on other replicas leave pending statuses that are not lost, so
-	// only one older than a check can last counts as lost.
-	pendingStaleAfter := s.ctr.Config.CheckTimeout
-	if pendingStaleAfter <= 0 {
-		pendingStaleAfter = -1
-	}
 	for ctx.Err() == nil {
 		elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
 			Lock:            s.leaderLock,
@@ -69,7 +72,7 @@ func (s *Server) lead(ctx context.Context) {
 					if err := s.ensureWebhooks(leaderCtx); err != nil {
 						log.Warn().Err(err).Msg("failed to create webhooks")
 					}
-					s.newCatchUp(pendingStaleAfter).run(leaderCtx)
+					s.newCatchUp().run(leaderCtx)
 				},
 				OnStoppedLeading: func() {
 					log.Info().Str("identity", s.leaderLock.Identity()).Msg("no longer the leader")
