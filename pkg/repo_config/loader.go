@@ -73,7 +73,7 @@ func LoadRepoConfigBytes(b []byte) (*Config, error) {
 	cfg := &Config{}
 	err := yaml.Unmarshal(b, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("could not parse Project config file (.kubechecks.yaml): %v", err)
+		return nil, fmt.Errorf("could not parse Project config file (.kubechecks.yaml): %w", err)
 	}
 
 	if err := validate.Validate(cfg); err != nil {

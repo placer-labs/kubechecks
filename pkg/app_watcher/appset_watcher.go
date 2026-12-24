@@ -121,7 +121,7 @@ func (ctrl *ApplicationSetWatcher) newApplicationSetInformerAndLister(refreshTim
 
 // onAdd is the function executed when the informer notifies the
 // presence of a new Application in the namespace
-func (ctrl *ApplicationSetWatcher) onApplicationSetAdded(obj interface{}) {
+func (ctrl *ApplicationSetWatcher) onApplicationSetAdded(obj any) {
 	appSet, ok := canProcessAppSet(obj)
 	if !ok {
 		return
@@ -134,7 +134,7 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetAdded(obj interface{}) {
 	ctrl.vcsToArgoMap.AddAppSet(appSet)
 }
 
-func (ctrl *ApplicationSetWatcher) onApplicationSetUpdated(old, new interface{}) {
+func (ctrl *ApplicationSetWatcher) onApplicationSetUpdated(old, new any) {
 	newApp, newOk := canProcessAppSet(new)
 	oldApp, oldOk := canProcessAppSet(old)
 	if !newOk || !oldOk {
@@ -154,7 +154,7 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetUpdated(old, new interface{})
 
 }
 
-func (ctrl *ApplicationSetWatcher) onApplicationSetDeleted(obj interface{}) {
+func (ctrl *ApplicationSetWatcher) onApplicationSetDeleted(obj any) {
 	app, ok := canProcessAppSet(obj)
 	if !ok {
 		return
@@ -167,7 +167,7 @@ func (ctrl *ApplicationSetWatcher) onApplicationSetDeleted(obj interface{}) {
 	log.Info().Str("key", key).Msg("appsetwatcher: onApplicationSetDeleted")
 	ctrl.vcsToArgoMap.DeleteAppSet(app)
 }
-func canProcessAppSet(obj interface{}) (*appv1alpha1.ApplicationSet, bool) {
+func canProcessAppSet(obj any) (*appv1alpha1.ApplicationSet, bool) {
 	app, ok := obj.(*appv1alpha1.ApplicationSet)
 	if !ok {
 		return nil, false

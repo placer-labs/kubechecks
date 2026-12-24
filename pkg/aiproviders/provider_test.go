@@ -28,12 +28,12 @@ func TestToolDef_JSONSchema(t *testing.T) {
 }
 
 func TestMessage_Roles(t *testing.T) {
-	assert.Equal(t, Role("user"), RoleUser)
-	assert.Equal(t, Role("assistant"), RoleAssistant)
+	assert.Equal(t, RoleUser, Role("user"))
+	assert.Equal(t, RoleAssistant, Role("assistant"))
 }
 
 func TestStopReason_Values(t *testing.T) {
-	assert.Equal(t, StopReason(0), StopReasonEndTurn)
-	assert.Equal(t, StopReason(1), StopReasonToolUse)
-	assert.Equal(t, StopReason(2), StopReasonMaxTokens)
+	assert.Equal(t, StopReasonEndTurn, StopReason(0))
+	assert.Equal(t, StopReasonToolUse, StopReason(1))
+	assert.Equal(t, StopReasonMaxTokens, StopReason(2))
 }

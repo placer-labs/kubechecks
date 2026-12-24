@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/rs/zerolog/log"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
@@ -73,15 +73,15 @@ func (c *Client) PostReviewSuggestions(ctx context.Context, pr vcs.PullRequest, 
 		}
 
 		opts := &gitlab.CreateMergeRequestDiscussionOptions{
-			Body: gitlab.Ptr(body),
+			Body: new(body),
 			Position: &gitlab.PositionOptions{
-				BaseSHA:      gitlab.Ptr(baseSHA),
-				HeadSHA:      gitlab.Ptr(headSHA),
-				StartSHA:     gitlab.Ptr(startSHA),
-				NewPath:      gitlab.Ptr(s.Path),
-				OldPath:      gitlab.Ptr(s.Path),
-				PositionType: gitlab.Ptr("text"),
-				NewLine:      gitlab.Ptr(int64(s.EndLine)),
+				BaseSHA:      new(baseSHA),
+				HeadSHA:      new(headSHA),
+				StartSHA:     new(startSHA),
+				NewPath:      new(s.Path),
+				OldPath:      new(s.Path),
+				PositionType: new("text"),
+				NewLine:      new(int64(s.EndLine)),
 			},
 		}
 

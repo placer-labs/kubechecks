@@ -7,7 +7,6 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/require"
 	"github.com/zapier/kubechecks/pkg/git"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type fakeMatcher struct {
@@ -20,7 +19,7 @@ func (f fakeMatcher) AffectedApps(ctx context.Context, changeList []string, targ
 
 func TestMultiMatcher(t *testing.T) {
 	t.Run("exists in one but not two", func(t *testing.T) {
-		app1 := v1alpha1.Application{ObjectMeta: v1.ObjectMeta{Name: "app-1"}}
+		app1 := v1alpha1.Application{Name: "app-1"}
 		matcher1 := fakeMatcher{
 			items: AffectedItems{
 				Applications: []v1alpha1.Application{app1},
@@ -38,7 +37,7 @@ func TestMultiMatcher(t *testing.T) {
 	})
 
 	t.Run("exists in two but not one", func(t *testing.T) {
-		app1 := v1alpha1.Application{ObjectMeta: v1.ObjectMeta{Name: "app-1"}}
+		app1 := v1alpha1.Application{Name: "app-1"}
 		matcher1 := fakeMatcher{}
 		matcher2 := fakeMatcher{
 			items: AffectedItems{
@@ -56,7 +55,7 @@ func TestMultiMatcher(t *testing.T) {
 	})
 
 	t.Run("exists in both", func(t *testing.T) {
-		app1 := v1alpha1.Application{ObjectMeta: v1.ObjectMeta{Name: "app-1"}}
+		app1 := v1alpha1.Application{Name: "app-1"}
 		matcher1 := fakeMatcher{
 			items: AffectedItems{
 				Applications: []v1alpha1.Application{app1},
@@ -78,8 +77,8 @@ func TestMultiMatcher(t *testing.T) {
 	})
 
 	t.Run("each contains unique app", func(t *testing.T) {
-		app1 := v1alpha1.Application{ObjectMeta: v1.ObjectMeta{Name: "app-1"}}
-		app2 := v1alpha1.Application{ObjectMeta: v1.ObjectMeta{Name: "app-2"}}
+		app1 := v1alpha1.Application{Name: "app-1"}
+		app2 := v1alpha1.Application{Name: "app-2"}
 		matcher1 := fakeMatcher{
 			items: AffectedItems{
 				Applications: []v1alpha1.Application{app1},

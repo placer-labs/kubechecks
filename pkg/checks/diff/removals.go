@@ -3,6 +3,7 @@ package diff
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -115,7 +116,7 @@ func splitManagedFields(entries []metav1.ManagedFieldsEntry) (*fieldpath.Set, []
 			continue
 		}
 		s := &fieldpath.Set{}
-		if err := s.FromJSON(bytes.NewReader(e.FieldsV1.GetRawBytes())); err != nil && err != io.EOF {
+		if err := s.FromJSON(bytes.NewReader(e.FieldsV1.GetRawBytes())); err != nil && !errors.Is(err, io.EOF) {
 			return nil, nil, fmt.Errorf("failed to decode managed fields of %s: %w", e.Manager, err)
 		}
 		if e.Manager == argoCDSSAManager && e.Operation == metav1.ManagedFieldsOperationApply {

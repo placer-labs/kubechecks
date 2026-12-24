@@ -26,13 +26,13 @@ func initTestObjects(t *testing.T) *ApplicationWatcher {
 
 	// set up the fake Application client set and informer.
 	testApp1 := &v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-1", Namespace: "default"},
+		Name: "test-app-1", Namespace: "default",
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{RepoURL: "https://gitlab.com/test/repo.git"},
 		},
 	}
 	testApp2 := &v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-2", Namespace: "default"},
+		Name: "test-app-2", Namespace: "default",
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{RepoURL: "https://github.com/test/repo.git"},
 		},
@@ -54,17 +54,16 @@ func initTestObjects(t *testing.T) *ApplicationWatcher {
 func TestApplicationAdded(t *testing.T) {
 	appWatcher := initTestObjects(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	go appWatcher.Run(ctx, 1)
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, appWatcher.vcsToArgoMap.RepoCount(), 2)
+	assert.Equal(t, 2, appWatcher.vcsToArgoMap.RepoCount())
 
 	_, err := appWatcher.applicationClientset.ArgoprojV1alpha1().Applications("default").Create(ctx, &v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-3", Namespace: "default"},
+		Name: "test-app-3", Namespace: "default",
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{RepoURL: "https://gitlab.com/test/repo-3.git"},
 		},
@@ -74,29 +73,28 @@ func TestApplicationAdded(t *testing.T) {
 	}
 
 	time.Sleep(time.Second * 1)
-	assert.Equal(t, appWatcher.vcsToArgoMap.RepoCount(), 3)
+	assert.Equal(t, 3, appWatcher.vcsToArgoMap.RepoCount())
 }
 
 func TestApplicationUpdated(t *testing.T) {
 	ctrl := initTestObjects(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	go ctrl.Run(ctx, 1)
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, ctrl.vcsToArgoMap.RepoCount(), 2)
+	assert.Equal(t, 2, ctrl.vcsToArgoMap.RepoCount())
 
 	oldAppDirectory := ctrl.vcsToArgoMap.GetAppsInRepo("https://gitlab.com/test/repo.git")
-	assert.Equal(t, oldAppDirectory.AppsCount(), 1)
+	assert.Equal(t, 1, oldAppDirectory.AppsCount())
 
 	newAppDirectory := ctrl.vcsToArgoMap.GetAppsInRepo("https://gitlab.com/test/repo-3.git")
-	assert.Equal(t, newAppDirectory.AppsCount(), 0)
+	assert.Equal(t, 0, newAppDirectory.AppsCount())
 	//
 	_, err := ctrl.applicationClientset.ArgoprojV1alpha1().Applications("default").Update(ctx, &v1alpha1.Application{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-app-1", Namespace: "default"},
+		Name: "test-app-1", Namespace: "default",
 		Spec: v1alpha1.ApplicationSpec{
 			Source: &v1alpha1.ApplicationSource{RepoURL: "https://gitlab.com/test/repo-3.git"},
 		},
@@ -107,24 +105,23 @@ func TestApplicationUpdated(t *testing.T) {
 	time.Sleep(time.Second * 1)
 	oldAppDirectory = ctrl.vcsToArgoMap.GetAppsInRepo("https://gitlab.com/test/repo.git")
 	newAppDirectory = ctrl.vcsToArgoMap.GetAppsInRepo("https://gitlab.com/test/repo-3.git")
-	assert.Equal(t, oldAppDirectory.AppsCount(), 0)
-	assert.Equal(t, newAppDirectory.AppsCount(), 1)
+	assert.Equal(t, 0, oldAppDirectory.AppsCount())
+	assert.Equal(t, 1, newAppDirectory.AppsCount())
 }
 
 func TestApplicationDeleted(t *testing.T) {
 	ctrl := initTestObjects(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	go ctrl.Run(ctx, 1)
 
 	time.Sleep(time.Second * 1)
 
-	assert.Equal(t, ctrl.vcsToArgoMap.RepoCount(), 2)
+	assert.Equal(t, 2, ctrl.vcsToArgoMap.RepoCount())
 
 	appDirectory := ctrl.vcsToArgoMap.GetAppsInRepo("https://gitlab.com/test/repo.git")
-	assert.Equal(t, appDirectory.AppsCount(), 1)
+	assert.Equal(t, 1, appDirectory.AppsCount())
 	//
 	err := ctrl.applicationClientset.ArgoprojV1alpha1().Applications("default").Delete(ctx, "test-app-1", metav1.DeleteOptions{})
 	if err != nil {
@@ -133,7 +130,7 @@ func TestApplicationDeleted(t *testing.T) {
 	time.Sleep(time.Second * 1)
 
 	appDirectory = ctrl.vcsToArgoMap.GetAppsInRepo("https://gitlab.com/test/repo.git")
-	assert.Equal(t, appDirectory.AppsCount(), 0)
+	assert.Equal(t, 0, appDirectory.AppsCount())
 }
 
 // TestIsGitRepo will test various URLs against the isGitRepo function.
@@ -161,7 +158,7 @@ func TestIsGitRepo(t *testing.T) {
 func TestCanProcessApp(t *testing.T) {
 	tests := []struct {
 		name                     string
-		resource                 interface{}
+		resource                 any
 		expectedApp              *v1alpha1.Application
 		returnApp, canProcessApp bool
 	}{
@@ -241,7 +238,6 @@ func TestCanProcessApp(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			app, canProcess := canProcessApp(tc.resource)
 

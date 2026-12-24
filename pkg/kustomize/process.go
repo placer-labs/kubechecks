@@ -153,8 +153,8 @@ func cleanPaths(relativeBase string, paths []string) []string {
 			continue
 		}
 
-		if strings.HasPrefix(path, "/") {
-			path = strings.TrimPrefix(path, "/")
+		if after, ok := strings.CutPrefix(path, "/"); ok {
+			path = after
 		} else {
 			path = filepath.Join(relativeBase, path)
 		}

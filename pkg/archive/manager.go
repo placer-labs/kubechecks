@@ -274,7 +274,7 @@ func (m *Manager) PostArchiveErrorMessage(ctx context.Context, pr vcs.PullReques
 	postCtx := ctx
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
-		postCtx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+		postCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 	}
 

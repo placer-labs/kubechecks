@@ -70,45 +70,45 @@ func TestCombine(t *testing.T) {
 		"combine default value": {
 			dst: DocOpt[any]{},
 			src: DocOpt[any]{
-				defaultValue: ptr[any]("default"),
+				defaultValue: new(any("default")),
 			},
 			expected: DocOpt[any]{
-				defaultValue: ptr[any]("default"),
+				defaultValue: new(any("default")),
 			},
 		},
 		"combine shorthand": {
 			dst: DocOpt[any]{},
 			src: DocOpt[any]{
-				shorthand: ptr("s"),
+				shorthand: new("s"),
 			},
 			expected: DocOpt[any]{
-				shorthand: ptr("s"),
+				shorthand: new("s"),
 			},
 		},
 		"combine all fields": {
 			dst: DocOpt[any]{},
 			src: DocOpt[any]{
 				choices:      []string{"choice1", "choice2"},
-				defaultValue: ptr[any]("default"),
-				shorthand:    ptr("s"),
+				defaultValue: new(any("default")),
+				shorthand:    new("s"),
 			},
 			expected: DocOpt[any]{
 				choices:      []string{"choice1", "choice2"},
-				defaultValue: ptr[any]("default"),
-				shorthand:    ptr("s"),
+				defaultValue: new(any("default")),
+				shorthand:    new("s"),
 			},
 		},
 		"preserve existing dst values when src is empty": {
 			dst: DocOpt[any]{
 				choices:      []string{"existing"},
-				defaultValue: ptr[any]("existing"),
-				shorthand:    ptr("e"),
+				defaultValue: new(any("existing")),
+				shorthand:    new("e"),
 			},
 			src: DocOpt[any]{},
 			expected: DocOpt[any]{
 				choices:      []string{"existing"},
-				defaultValue: ptr[any]("existing"),
-				shorthand:    ptr("e"),
+				defaultValue: new(any("existing")),
+				shorthand:    new("e"),
 			},
 		},
 	}
@@ -119,9 +119,4 @@ func TestCombine(t *testing.T) {
 			assert.Equal(t, test.expected, test.dst)
 		})
 	}
-}
-
-// Helper function to create pointers for test values
-func ptr[T any](v T) *T {
-	return &v
 }

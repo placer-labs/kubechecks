@@ -428,20 +428,6 @@ func (r *Repo) Wipe() {
 	pkg.WipeDir(r.Directory)
 }
 
-// BuildCloneURL constructs a clone URL with embedded credentials
-func BuildCloneURL(baseURL, user, password string) (string, error) {
-	var hostname, scheme string
-
-	parts, err := url.Parse(baseURL)
-	if err != nil {
-		return "", errors.Wrapf(err, "failed to parse %q", baseURL)
-	}
-	hostname = parts.Host
-	scheme = parts.Scheme
-
-	return fmt.Sprintf("%s://%s:%s@%s", scheme, user, password, hostname), nil
-}
-
 // GetListOfChangedFiles returns a list of files that have changed between the current branch and the target branch
 func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 	_, span := tracer.Start(ctx, "RepoGetListOfChangedFiles")

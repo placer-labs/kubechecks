@@ -211,8 +211,8 @@ func (c *Checker) Check(ctx context.Context, request checks.Request) (retResult 
 	changedFilesContent := buildChangedFilesContent(request)
 
 	// Bundle diff, manifests, and Helm values inline so the LLM can start reviewing immediately
-	renderedManifestsText := strings.Join(request.YamlManifests, "\n---\n")
-	userPrompt := aireview.BuildUserPrompt(request.AppName, request.PRTitle, request.PRDescription, renderedDiff, renderedManifestsText, helmValues, changedFilesContent, toolNames)
+	inlineDiff, renderedManifestsText := inlineContext(renderedDiff, request.YamlManifests)
+	userPrompt := aireview.BuildUserPrompt(request.AppName, request.PRTitle, request.PRDescription, inlineDiff, renderedManifestsText, helmValues, changedFilesContent, toolNames)
 
 	// Run the agentic loop — blocking call
 	var eventID string
@@ -347,7 +347,11 @@ func extractHelmValues(request checks.Request) string {
 	// Inline values
 	if src.Helm.Values != "" {
 		parts = append(parts, "# Inline values (spec.source.helm.values)")
-		parts = append(parts, addLineNumbers(src.Helm.Values))
+		if tools.ContainsSecret(src.Helm.Values) {
+			parts = append(parts, "(left out: it defines a Secret)")
+		} else {
+			parts = append(parts, addLineNumbers(src.Helm.Values))
+		}
 	}
 
 	// Value files — read from cloned repo if available, with line numbers
@@ -364,13 +368,17 @@ func extractHelmValues(request checks.Request) string {
 					continue
 				}
 			}
-			data, err := os.ReadFile(filePath)
+			data, err := readInRepo(repoDir, filepath.Join(src.Path, vf))
 			if err != nil {
 				// some app doesn't have values-<clusterName>.yaml and will error here, dont bother print them.
 				continue
 			}
 			// Include the file path that matches the PR's changed files list
 			relPath := filepath.Join(src.Path, vf)
+			if tools.ContainsSecret(string(data)) {
+				parts = append(parts, fmt.Sprintf("# Values file: %s (left out: it defines a Secret)", relPath))
+				continue
+			}
 			parts = append(parts, fmt.Sprintf("# Values file: %s (use this path and line numbers for post_suggestion)", relPath))
 			parts = append(parts, addLineNumbers(string(data)))
 		}
@@ -413,8 +421,12 @@ func buildChangedFilesContent(request checks.Request) string {
 			log.Warn().Str("file", f).Msg("skipping file with path outside repo directory")
 			continue
 		}
-		data, err := os.ReadFile(filePath)
+		data, err := readInRepo(repoDir, f)
 		if err != nil {
+			continue
+		}
+		if tools.ContainsSecret(string(data)) {
+			parts = append(parts, fmt.Sprintf("### File: `%s`\n(left out: it defines a Secret)", f))
 			continue
 		}
 		parts = append(parts, fmt.Sprintf("### File: `%s`\n```\n%s\n```", f, addLineNumbers(string(data))))
@@ -452,4 +464,27 @@ func formatSourceInfo(app v1alpha1.Application) string {
 		parts = append(parts, info)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// inlineContext is the diff and manifests put in the prompt. It leaves out
+// the same kinds as the get_diff and get_rendered_manifests tools (CRDs,
+// Secrets, and manifests whose kind can't be read).
+func inlineContext(renderedDiff string, yamlManifests []string) (string, string) {
+	diff := tools.FilterDiff(renderedDiff)
+	if diff == "" && renderedDiff != "" {
+		// Say so, rather than reporting no changes.
+		diff = "Only CRDs or Secrets changed; their diff is left out."
+	}
+	return diff, strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
+}
+
+// readInRepo reads a file by its path in the repo. It refuses paths that
+// leave the repo, including through a symlink the PR adds.
+func readInRepo(repoDir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.ReadFile(filepath.Clean(name))
 }

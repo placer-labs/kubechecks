@@ -22,7 +22,7 @@ const hookPullRequest = `{"number":9,"head":{"ref":"feature","sha":"abc","repo":
 
 func parseHook(t *testing.T, c *Client, event, body string) (vcs.PullRequest, error) {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/hooks", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hooks", strings.NewReader(body))
 	r.Header.Set("X-GitHub-Event", event)
 	return c.ParseHook(context.Background(), r, []byte(body))
 }
@@ -73,10 +73,10 @@ func TestParseHook_IssueComment(t *testing.T) {
 			mockPR := githubMocks.NewMockPullRequestsServices(t)
 			if tc.handled {
 				mockPR.On("Get", mock.Anything, "owner", "repo", 9).Return(&github.PullRequest{
-					Number: github.Ptr(9),
+					Number: new(9),
 					Head: &github.PullRequestBranch{
-						SHA:  github.Ptr("abc"),
-						Repo: &github.Repository{Owner: &github.User{Login: github.Ptr("owner")}},
+						SHA:  new("abc"),
+						Repo: &github.Repository{Owner: &github.User{Login: new("owner")}},
 					},
 				}, nil, nil).Once()
 			}
@@ -101,7 +101,7 @@ func TestVerifyHookCapsBodySize(t *testing.T) {
 	c := &Client{}
 	for _, secret := range []string{"", "s3cret"} {
 		body := io.LimitReader(zeroReader{}, vcs.MaxWebhookPayloadBytes+1)
-		req := httptest.NewRequest(http.MethodPost, "/hooks/github/project", body)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/hooks/github/project", body)
 		req.Header.Set("Content-Type", "application/json")
 		_, err := c.VerifyHook(req, secret)
 		var tooLarge *http.MaxBytesError

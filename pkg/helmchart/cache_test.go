@@ -45,7 +45,7 @@ func TestCache_ReadFile_NotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = cache.ReadFile("nonexistent", "1.0.0", "values.yaml")
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
 
@@ -61,7 +61,7 @@ func TestCache_ReadFile_PathTraversal(t *testing.T) {
 
 	// Try path traversal
 	_, err = cache.ReadFile("testchart", "1.0.0", "../../etc/passwd")
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid path")
 }
 
@@ -71,7 +71,7 @@ func TestCache_ListFiles_NotCached(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = cache.ListFiles("nonexistent", "1.0.0")
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not cached")
 }
 

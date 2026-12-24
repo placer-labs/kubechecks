@@ -50,7 +50,7 @@ func (f *fakeIssues) UpdateComment(_ context.Context, _, _ string, id int64, bod
 		f.edited = map[int64]string{}
 	}
 	f.edited[id] = body.Body
-	return &github.IssueComment{ID: github.Ptr(id), Body: github.Ptr(body.Body)}, nil, nil
+	return &github.IssueComment{ID: new(id), Body: new(body.Body)}, nil, nil
 }
 
 func (f *fakeIssues) CreateComment(_ context.Context, _, _ string, _ int, body github.IssueCommentRequest) (*github.IssueComment, *github.Response, error) {
@@ -59,7 +59,7 @@ func (f *fakeIssues) CreateComment(_ context.Context, _, _ string, _ int, body g
 	}
 	f.created = append(f.created, body.Body)
 	id := int64(100 + len(f.created))
-	return &github.IssueComment{ID: github.Ptr(id), Body: github.Ptr(body.Body), HTMLURL: github.Ptr(fmt.Sprintf("https://github.com/zapier/kubechecks/pull/7#issuecomment-%d", id))}, nil, nil
+	return &github.IssueComment{ID: new(id), Body: new(body.Body), HTMLURL: new(fmt.Sprintf("https://github.com/zapier/kubechecks/pull/7#issuecomment-%d", id))}, nil, nil
 }
 
 func newMessageClient(issues *fakeIssues) *Client {
@@ -177,7 +177,10 @@ func (g *graphqlRecorder) serve(t *testing.T) *githubv4.Client {
 				} `json:"input"`
 			} `json:"variables"`
 		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		if err := json.NewDecoder(r.Body).Decode(&req); !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 
 		switch {
 		case strings.Contains(req.Query, "nodes(ids: $ids)"):
@@ -200,16 +203,16 @@ func (g *graphqlRecorder) serve(t *testing.T) *githubv4.Client {
 
 func botComment(id int64, login string) *github.IssueComment {
 	return &github.IssueComment{
-		ID:     github.Ptr(id),
-		NodeID: github.Ptr(fmt.Sprintf("IC_%d", id)),
-		User:   &github.User{Login: github.Ptr(login)},
-		Body:   github.Ptr("## Kubechecks  Report\n..."),
+		ID:     new(id),
+		NodeID: new(fmt.Sprintf("IC_%d", id)),
+		User:   &github.User{Login: new(login)},
+		Body:   new("## Kubechecks  Report\n..."),
 	}
 }
 
 func TestTidyOutdatedComments_SkipsAlreadyMinimized(t *testing.T) {
 	issues := &fakeCommentList{pages: [][]*github.IssueComment{
-		{botComment(1, "kubechecks-bot"), botComment(2, "someone-else"), {ID: github.Ptr(int64(3))}},
+		{botComment(1, "kubechecks-bot"), botComment(2, "someone-else"), {ID: new(int64(3))}},
 		{botComment(4, "kubechecks-bot"), botComment(5, "KUBECHECKS-BOT")},
 	}}
 	gql := &graphqlRecorder{minimized: map[string]bool{"IC_1": true, "IC_4": true}}
@@ -232,7 +235,7 @@ func TestTidyOutdatedComments_SkipsAlreadyMinimized(t *testing.T) {
 // report from another instance sharing the bot account, not other bot comments.
 func TestTidyOutdatedComments_MatchesOwnReportsOnly(t *testing.T) {
 	withBody := func(c *github.IssueComment, body string) *github.IssueComment {
-		c.Body = github.Ptr(body)
+		c.Body = new(body)
 		return c
 	}
 	issues := &fakeCommentList{pages: [][]*github.IssueComment{{
@@ -291,7 +294,7 @@ func TestTidyOutdatedComments_NoCandidatesSkipsGraphQL(t *testing.T) {
 
 func TestTidyOutdatedComments_DeleteMode(t *testing.T) {
 	issues := &fakeCommentList{pages: [][]*github.IssueComment{
-		{botComment(1, "kubechecks-bot"), botComment(2, "someone-else"), {ID: github.Ptr(int64(3))}},
+		{botComment(1, "kubechecks-bot"), botComment(2, "someone-else"), {ID: new(int64(3))}},
 	}}
 
 	c := &Client{
@@ -321,7 +324,7 @@ func TestUpdateMessage_TrimsOnRuneBoundary(t *testing.T) {
 // alone rather than never matched at all.
 func TestTidyOutdatedComments_UnknownLoginFallsBackToMarker(t *testing.T) {
 	report := botComment(1, "my-app[bot]")
-	report.Body = github.Ptr("## Kubechecks prod Report\n...")
+	report.Body = new("## Kubechecks prod Report\n...")
 	issues := &fakeCommentList{pages: [][]*github.IssueComment{{report, botComment(2, "my-app[bot]")}}}
 	gql := &graphqlRecorder{}
 

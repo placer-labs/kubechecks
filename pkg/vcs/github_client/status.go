@@ -15,17 +15,17 @@ import (
 func toGithubCommitStatus(state pkg.CommitState) *string {
 	switch state {
 	case pkg.StateError, pkg.StatePanic:
-		return pkg.Pointer("error")
+		return new("error")
 	case pkg.StateFailure:
-		return pkg.Pointer("failure")
+		return new("failure")
 	case pkg.StateRunning:
-		return pkg.Pointer("pending")
+		return new("pending")
 	case pkg.StateSuccess, pkg.StateWarning, pkg.StateNone, pkg.StateSkip:
-		return pkg.Pointer("success")
+		return new("success")
 	}
 
 	log.Warn().Str("state", state.BareString()).Msg("failed to convert to a github commit status")
-	return pkg.Pointer("failure")
+	return new("failure")
 }
 
 // defaultStatusTimeout bounds setting one commit status, retries included.
@@ -35,11 +35,11 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, status pk
 	log.Info().Str("repo", pr.Name).Str("sha", pr.SHA).Str("status", status.BareString()).Msg("setting Github commit status")
 	repoStatus := github.RepoStatus{
 		State:       toGithubCommitStatus(status),
-		Description: pkg.Pointer(status.BareString()),
-		Context:     pkg.Pointer(vcs.StatusContext(pr.Config.Identifier)),
+		Description: new(status.BareString()),
+		Context:     new(vcs.StatusContext(pr.Config.Identifier)),
 	}
 	if pr.ReportURL != "" {
-		repoStatus.TargetURL = pkg.Pointer(pr.ReportURL)
+		repoStatus.TargetURL = new(pr.ReportURL)
 	}
 	// Setting the same status twice is harmless, so any failure worth
 	// retrying is retried, but only for so long: a check waits on its status,

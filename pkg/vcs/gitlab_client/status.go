@@ -9,7 +9,7 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/rs/zerolog/log"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 
 	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/vcs"
@@ -21,13 +21,13 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 	description := fmt.Sprintf("%s %s", state.BareString(), c.ToEmoji(state))
 
 	status := &gitlab.SetCommitStatusOptions{
-		Name:        pkg.Pointer(vcs.StatusContext(pr.Config.Identifier)),
-		Context:     pkg.Pointer(vcs.StatusContext(pr.Config.Identifier)),
-		Description: pkg.Pointer(description),
+		Name:        new(vcs.StatusContext(pr.Config.Identifier)),
+		Context:     new(vcs.StatusContext(pr.Config.Identifier)),
+		Description: new(description),
 		State:       convertState(state),
 	}
 	if pr.ReportURL != "" {
-		status.TargetURL = pkg.Pointer(pr.ReportURL)
+		status.TargetURL = new(pr.ReportURL)
 	}
 	// Get pipelineStatus so we can attach new status to existing pipeline. We
 	// retry a few times to avoid creating a duplicate external pipeline status if
@@ -46,7 +46,7 @@ func (c *Client) CommitStatus(ctx context.Context, pr vcs.PullRequest, state pkg
 		// Do a quick check for ANY pipelines on this commit (not just matching sources)
 		// If there are pipelines but we didn't match them, retry to see if the right one appears
 		pipelines, _, err := c.c.Pipelines.ListProjectPipelines(pr.FullName, &gitlab.ListProjectPipelinesOptions{
-			SHA: pkg.Pointer(pr.SHA),
+			SHA: new(pr.SHA),
 		}, gitlab.WithContext(ctx))
 
 		if err == nil && len(pipelines) > 0 {
@@ -128,7 +128,7 @@ func configureBackOff() *backoff.ExponentialBackOff {
 }
 
 type CommitsServices interface {
-	SetCommitStatus(pid interface{}, sha string, opt *gitlab.SetCommitStatusOptions, options ...gitlab.RequestOptionFunc) (*gitlab.CommitStatus, *gitlab.Response, error)
+	SetCommitStatus(pid any, sha string, opt *gitlab.SetCommitStatusOptions, options ...gitlab.RequestOptionFunc) (*gitlab.CommitStatus, *gitlab.Response, error)
 }
 
 type CommitsService struct {

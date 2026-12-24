@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -123,4 +124,78 @@ func TestBuildChangedFilesContent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The prompt leaves out Secrets, like the tools do.
+func TestInlineContextLeavesOutSecrets(t *testing.T) {
+	diff, manifests := inlineContext(
+		"===== /Secret default/db ======\n+password: c2VjcmV0\n===== apps/Deployment default/web ======\n+replicas: 5",
+		[]string{
+			"apiVersion: v1\nkind: Secret\nmetadata:\n  name: db\ndata:\n  password: c2VjcmV0",
+			"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web",
+		},
+	)
+	assert.Contains(t, diff, "replicas: 5")
+	assert.NotContains(t, diff, "c2VjcmV0")
+	assert.Contains(t, manifests, "Deployment")
+	assert.NotContains(t, manifests, "c2VjcmV0")
+}
+
+// A CRD-only diff is reported as left out, not as no changes.
+func TestInlineContextCRDOnlyDiff(t *testing.T) {
+	diff, _ := inlineContext("===== apiextensions.k8s.io/CustomResourceDefinition /foos.example.com ======\n-  field: x", nil)
+	assert.Equal(t, "Only CRDs or Secrets changed; their diff is left out.", diff)
+
+	diff, _ = inlineContext("", nil)
+	assert.Empty(t, diff)
+}
+
+// A changed file that defines a Secret is named but its content left out.
+func TestBuildChangedFilesContentLeavesOutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "secret.yaml"), []byte("apiVersion: v1\nkind: ConfigMap\n---\napiVersion: v1\nkind: Secret\ndata:\n  password: c2VjcmV0\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "values.yaml"), []byte("replicas: 3\n"), 0o644))
+
+	got := buildChangedFilesContent(checks.Request{Repo: &git.Repo{Directory: dir}, ChangedFiles: []string{"secret.yaml", "values.yaml"}})
+	assert.Contains(t, got, "### File: `secret.yaml`\n(left out: it defines a Secret)")
+	assert.NotContains(t, got, "c2VjcmV0")
+	assert.Contains(t, got, "replicas: 3")
+}
+
+// Helm values that define a Secret (e.g. through extraObjects) are named but
+// their content left out.
+func TestExtractHelmValuesLeavesOutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "app"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app", "secret-values.yaml"), []byte("extraObjects:\n  - apiVersion: v1\n    kind: Secret\n    stringData:\n      password: hunter2\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app", "values.yaml"), []byte("replicas: 3\n"), 0o644))
+
+	app := v1alpha1.Application{Spec: v1alpha1.ApplicationSpec{Source: &v1alpha1.ApplicationSource{
+		Path: "app",
+		Helm: &v1alpha1.ApplicationSourceHelm{
+			Values:     "extraObjects: [{kind: Secret, stringData: {token: inline-secret}}]",
+			ValueFiles: []string{"secret-values.yaml", "values.yaml"},
+		},
+	}}}
+	got := extractHelmValues(checks.Request{App: app, Repo: &git.Repo{Directory: dir}})
+	assert.NotContains(t, got, "hunter2")
+	assert.NotContains(t, got, "inline-secret")
+	assert.Contains(t, got, "# Values file: app/secret-values.yaml (left out: it defines a Secret)")
+	assert.Contains(t, got, "replicas: 3")
+}
+
+// A symlink out of the repo is not followed into the prompt.
+func TestRepoFilesDontFollowSymlinksOut(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(outside, []byte("outside-secret"), 0o600))
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "app"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "app", "values.yaml")))
+	repo := &git.Repo{Directory: dir}
+
+	assert.NotContains(t, buildChangedFilesContent(checks.Request{Repo: repo, ChangedFiles: []string{"app/values.yaml"}}), "outside-secret")
+	app := v1alpha1.Application{Spec: v1alpha1.ApplicationSpec{Source: &v1alpha1.ApplicationSource{
+		Path: "app", Helm: &v1alpha1.ApplicationSourceHelm{ValueFiles: []string{"values.yaml"}},
+	}}}
+	assert.NotContains(t, extractHelmValues(checks.Request{App: app, Repo: repo}), "outside-secret")
 }

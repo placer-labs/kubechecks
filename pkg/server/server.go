@@ -168,7 +168,8 @@ func (s *Server) healthHandler() healthcheck.Handler {
 
 // adminHandler serves the endpoints meant for the kubelet, Prometheus and
 // operators, never for the internet: /live, /ready, /metrics and, if enabled,
-// /debug/pprof/.
+// /debug/pprof/. /debug/pprof/cmdline is left out: it serves the process
+// arguments.
 func (s *Server) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	health := s.healthHandler()
@@ -177,7 +178,6 @@ func (s *Server) adminHandler() http.Handler {
 	mux.Handle("GET /metrics", promhttp.Handler())
 	if s.ctr.Config.EnablePprof {
 		mux.HandleFunc("/debug/pprof/", pprof.Index)
-		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
@@ -189,12 +189,12 @@ func (s *Server) adminHandler() http.Handler {
 // rather than in the serving goroutine, so a port that's taken fails startup
 // like the webhook port does, instead of leaving a running process whose
 // probes always fail.
-func (s *Server) listenAdmin() (*http.Server, net.Listener, error) {
+func (s *Server) listenAdmin(ctx context.Context) (*http.Server, net.Listener, error) {
 	addr := s.ctr.Config.AdminAddr
 	if addr == "" || addr == AdminAddrOff {
 		return nil, nil, nil
 	}
-	l, err := net.Listen("tcp", addr)
+	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to start admin server: %w", err)
 	}
@@ -232,12 +232,11 @@ func (s *Server) Start(ctx context.Context) error {
 	ghHooks := NewVCSHookHandler(s.ctr, s.processors, s.aiReviewChecker, s.queueManager)
 	ghHooks.AttachHandlers(hooksGroup)
 
-	fmt.Println("Method\tPath")
 	for _, r := range webhooks.Routes() {
-		fmt.Printf("%s\t%s\n", r.Method, r.Path)
+		log.Debug().Str("method", r.Method).Str("path", r.Path).Msg("route")
 	}
 
-	admin, adminListener, err := s.listenAdmin()
+	admin, adminListener, err := s.listenAdmin(ctx)
 	if err != nil {
 		return err
 	}

@@ -66,7 +66,7 @@ type AttrsValue struct {
 	Type     AttributeType
 	Numberic int64
 	Stringly string
-	Slice    interface{}
+	Slice    any
 }
 
 func intToBool(i int64) bool {
@@ -76,7 +76,7 @@ func intToBool(i int64) bool {
 type MetricData struct {
 	Name       string
 	MetricType MetricType
-	Value      interface{}
+	Value      any
 	Attrs      []Attrs
 }
 

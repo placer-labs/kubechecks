@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gitlab.com/gitlab-org/api/client-go"
+	gitlab "gitlab.com/gitlab-org/api/client-go"
 
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
@@ -23,7 +23,7 @@ type fakeNotes struct {
 	createErr error
 }
 
-func (f *fakeNotes) UpdateMergeRequestNote(_ interface{}, _, note int64, opt *gitlab.UpdateMergeRequestNoteOptions, _ ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error) {
+func (f *fakeNotes) UpdateMergeRequestNote(_ any, _, note int64, opt *gitlab.UpdateMergeRequestNoteOptions, _ ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error) {
 	if f.updated == nil {
 		f.updated = map[int64]string{}
 	}
@@ -31,7 +31,7 @@ func (f *fakeNotes) UpdateMergeRequestNote(_ interface{}, _, note int64, opt *gi
 	return &gitlab.Note{ID: note}, nil, nil
 }
 
-func (f *fakeNotes) CreateMergeRequestNote(_ interface{}, _ int64, opt *gitlab.CreateMergeRequestNoteOptions, _ ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error) {
+func (f *fakeNotes) CreateMergeRequestNote(_ any, _ int64, opt *gitlab.CreateMergeRequestNoteOptions, _ ...gitlab.RequestOptionFunc) (*gitlab.Note, *gitlab.Response, error) {
 	if f.createErr != nil {
 		return nil, &gitlab.Response{Response: &http.Response{StatusCode: http.StatusBadRequest}}, f.createErr
 	}
