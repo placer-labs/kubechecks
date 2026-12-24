@@ -101,7 +101,38 @@ func TestPullRequestLifecycle(t *testing.T) {
 		t.Fatalf("files = %+v", files)
 	}
 
-	resp, err := http.Get(repo + "/zipball/" + merge)
+	// The API redirects to a signed link on the download host, which
+	// needs no token and refuses a bad one.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, repo+"/zipball/"+merge, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := noFollow.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	link := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusFound || !strings.Contains(link, "/_codeload/e2e/fixtures/zip/"+merge+"?token=") {
+		t.Fatalf("zipball: %d to %q, want a 302 to a signed link", resp.StatusCode, link)
+	}
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, strings.Replace(link, "token=", "token=x", 1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err = http.DefaultClient.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bad token: %d, want 403", resp.StatusCode)
+	}
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -246,18 +246,6 @@ func TestClient_SimpleGetters(t *testing.T) {
 	assert.Equal(t, "gitlab", c.GetName())
 }
 
-func TestClient_GetAuthHeaders(t *testing.T) {
-	c := &Client{
-		cfg: config.ServerConfig{
-			VcsToken: "test-token-12345",
-		},
-	}
-
-	headers, err := c.GetAuthHeaders(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "test-token-12345", headers["PRIVATE-TOKEN"])
-}
-
 func TestClient_VerifyHook(t *testing.T) {
 	tests := []struct {
 		name        string

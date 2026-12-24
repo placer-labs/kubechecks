@@ -31,6 +31,8 @@ spec:
           args:
             - -data=/tmp/fakegh
             - -clone-url=http://fakegh.e2e.svc.cluster.local/e2e/fixtures.git
+            # Another host, as codeload.github.com is to api.github.com.
+            - -codeload-host=codeload.e2e.svc.cluster.local
           ports:
             - name: http
               containerPort: 8080
@@ -55,6 +57,20 @@ apiVersion: v1
 kind: Service
 metadata:
   name: fakegh
+  namespace: e2e
+spec:
+  selector:
+    app: fakegh
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# The download host the zipball endpoint redirects to.
+apiVersion: v1
+kind: Service
+metadata:
+  name: codeload
   namespace: e2e
 spec:
   selector:

@@ -15,10 +15,19 @@ func NewMockProjectsServices(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockProjectsServices {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockProjectsServices{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -37,7 +46,7 @@ func (_m *MockProjectsServices) EXPECT() *MockProjectsServices_Expecter {
 }
 
 // AddProjectHook provides a mock function for the type MockProjectsServices
-func (_mock *MockProjectsServices) AddProjectHook(pid interface{}, opt *gitlab.AddProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error) {
+func (_mock *MockProjectsServices) AddProjectHook(pid any, opt *gitlab.AddProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error) {
 	var tmpRet mock.Arguments
 	if len(options) > 0 {
 		tmpRet = _mock.Called(pid, opt, options)
@@ -53,24 +62,24 @@ func (_mock *MockProjectsServices) AddProjectHook(pid interface{}, opt *gitlab.A
 	var r0 *gitlab.ProjectHook
 	var r1 *gitlab.Response
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(interface{}, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)); ok {
 		return returnFunc(pid, opt, options...)
 	}
-	if returnFunc, ok := ret.Get(0).(func(interface{}, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.ProjectHook); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.ProjectHook); ok {
 		r0 = returnFunc(pid, opt, options...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*gitlab.ProjectHook)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(interface{}, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
+	if returnFunc, ok := ret.Get(1).(func(any, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
 		r1 = returnFunc(pid, opt, options...)
 	} else {
 		if ret.Get(1) != nil {
 			r1 = ret.Get(1).(*gitlab.Response)
 		}
 	}
-	if returnFunc, ok := ret.Get(2).(func(interface{}, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) error); ok {
+	if returnFunc, ok := ret.Get(2).(func(any, *gitlab.AddProjectHookOptions, ...gitlab.RequestOptionFunc) error); ok {
 		r2 = returnFunc(pid, opt, options...)
 	} else {
 		r2 = ret.Error(2)
@@ -84,19 +93,19 @@ type MockProjectsServices_AddProjectHook_Call struct {
 }
 
 // AddProjectHook is a helper method to define mock.On call
-//   - pid interface{}
+//   - pid any
 //   - opt *gitlab.AddProjectHookOptions
 //   - options ...gitlab.RequestOptionFunc
-func (_e *MockProjectsServices_Expecter) AddProjectHook(pid interface{}, opt interface{}, options ...interface{}) *MockProjectsServices_AddProjectHook_Call {
+func (_e *MockProjectsServices_Expecter) AddProjectHook(pid any, opt any, options ...any) *MockProjectsServices_AddProjectHook_Call {
 	return &MockProjectsServices_AddProjectHook_Call{Call: _e.mock.On("AddProjectHook",
-		append([]interface{}{pid, opt}, options...)...)}
+		append([]any{pid, opt}, options...)...)}
 }
 
-func (_c *MockProjectsServices_AddProjectHook_Call) Run(run func(pid interface{}, opt *gitlab.AddProjectHookOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_AddProjectHook_Call {
+func (_c *MockProjectsServices_AddProjectHook_Call) Run(run func(pid any, opt *gitlab.AddProjectHookOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_AddProjectHook_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 interface{}
+		var arg0 any
 		if args[0] != nil {
-			arg0 = args[0].(interface{})
+			arg0 = args[0].(any)
 		}
 		var arg1 *gitlab.AddProjectHookOptions
 		if args[1] != nil {
@@ -122,13 +131,13 @@ func (_c *MockProjectsServices_AddProjectHook_Call) Return(projectHook *gitlab.P
 	return _c
 }
 
-func (_c *MockProjectsServices_AddProjectHook_Call) RunAndReturn(run func(pid interface{}, opt *gitlab.AddProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)) *MockProjectsServices_AddProjectHook_Call {
+func (_c *MockProjectsServices_AddProjectHook_Call) RunAndReturn(run func(pid any, opt *gitlab.AddProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)) *MockProjectsServices_AddProjectHook_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // EditProjectHook provides a mock function for the type MockProjectsServices
-func (_mock *MockProjectsServices) EditProjectHook(pid interface{}, hook int64, opt *gitlab.EditProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error) {
+func (_mock *MockProjectsServices) EditProjectHook(pid any, hook int64, opt *gitlab.EditProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error) {
 	var tmpRet mock.Arguments
 	if len(options) > 0 {
 		tmpRet = _mock.Called(pid, hook, opt, options)
@@ -144,24 +153,24 @@ func (_mock *MockProjectsServices) EditProjectHook(pid interface{}, hook int64, 
 	var r0 *gitlab.ProjectHook
 	var r1 *gitlab.Response
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(interface{}, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)); ok {
 		return returnFunc(pid, hook, opt, options...)
 	}
-	if returnFunc, ok := ret.Get(0).(func(interface{}, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.ProjectHook); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.ProjectHook); ok {
 		r0 = returnFunc(pid, hook, opt, options...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*gitlab.ProjectHook)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(interface{}, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
+	if returnFunc, ok := ret.Get(1).(func(any, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
 		r1 = returnFunc(pid, hook, opt, options...)
 	} else {
 		if ret.Get(1) != nil {
 			r1 = ret.Get(1).(*gitlab.Response)
 		}
 	}
-	if returnFunc, ok := ret.Get(2).(func(interface{}, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) error); ok {
+	if returnFunc, ok := ret.Get(2).(func(any, int64, *gitlab.EditProjectHookOptions, ...gitlab.RequestOptionFunc) error); ok {
 		r2 = returnFunc(pid, hook, opt, options...)
 	} else {
 		r2 = ret.Error(2)
@@ -175,20 +184,20 @@ type MockProjectsServices_EditProjectHook_Call struct {
 }
 
 // EditProjectHook is a helper method to define mock.On call
-//   - pid interface{}
+//   - pid any
 //   - hook int64
 //   - opt *gitlab.EditProjectHookOptions
 //   - options ...gitlab.RequestOptionFunc
-func (_e *MockProjectsServices_Expecter) EditProjectHook(pid interface{}, hook interface{}, opt interface{}, options ...interface{}) *MockProjectsServices_EditProjectHook_Call {
+func (_e *MockProjectsServices_Expecter) EditProjectHook(pid any, hook any, opt any, options ...any) *MockProjectsServices_EditProjectHook_Call {
 	return &MockProjectsServices_EditProjectHook_Call{Call: _e.mock.On("EditProjectHook",
-		append([]interface{}{pid, hook, opt}, options...)...)}
+		append([]any{pid, hook, opt}, options...)...)}
 }
 
-func (_c *MockProjectsServices_EditProjectHook_Call) Run(run func(pid interface{}, hook int64, opt *gitlab.EditProjectHookOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_EditProjectHook_Call {
+func (_c *MockProjectsServices_EditProjectHook_Call) Run(run func(pid any, hook int64, opt *gitlab.EditProjectHookOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_EditProjectHook_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 interface{}
+		var arg0 any
 		if args[0] != nil {
-			arg0 = args[0].(interface{})
+			arg0 = args[0].(any)
 		}
 		var arg1 int64
 		if args[1] != nil {
@@ -219,13 +228,13 @@ func (_c *MockProjectsServices_EditProjectHook_Call) Return(projectHook *gitlab.
 	return _c
 }
 
-func (_c *MockProjectsServices_EditProjectHook_Call) RunAndReturn(run func(pid interface{}, hook int64, opt *gitlab.EditProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)) *MockProjectsServices_EditProjectHook_Call {
+func (_c *MockProjectsServices_EditProjectHook_Call) RunAndReturn(run func(pid any, hook int64, opt *gitlab.EditProjectHookOptions, options ...gitlab.RequestOptionFunc) (*gitlab.ProjectHook, *gitlab.Response, error)) *MockProjectsServices_EditProjectHook_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // GetProject provides a mock function for the type MockProjectsServices
-func (_mock *MockProjectsServices) GetProject(pid interface{}, opt *gitlab.GetProjectOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Project, *gitlab.Response, error) {
+func (_mock *MockProjectsServices) GetProject(pid any, opt *gitlab.GetProjectOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Project, *gitlab.Response, error) {
 	var tmpRet mock.Arguments
 	if len(options) > 0 {
 		tmpRet = _mock.Called(pid, opt, options)
@@ -241,24 +250,24 @@ func (_mock *MockProjectsServices) GetProject(pid interface{}, opt *gitlab.GetPr
 	var r0 *gitlab.Project
 	var r1 *gitlab.Response
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(interface{}, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) (*gitlab.Project, *gitlab.Response, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) (*gitlab.Project, *gitlab.Response, error)); ok {
 		return returnFunc(pid, opt, options...)
 	}
-	if returnFunc, ok := ret.Get(0).(func(interface{}, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) *gitlab.Project); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) *gitlab.Project); ok {
 		r0 = returnFunc(pid, opt, options...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*gitlab.Project)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(interface{}, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
+	if returnFunc, ok := ret.Get(1).(func(any, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
 		r1 = returnFunc(pid, opt, options...)
 	} else {
 		if ret.Get(1) != nil {
 			r1 = ret.Get(1).(*gitlab.Response)
 		}
 	}
-	if returnFunc, ok := ret.Get(2).(func(interface{}, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) error); ok {
+	if returnFunc, ok := ret.Get(2).(func(any, *gitlab.GetProjectOptions, ...gitlab.RequestOptionFunc) error); ok {
 		r2 = returnFunc(pid, opt, options...)
 	} else {
 		r2 = ret.Error(2)
@@ -272,19 +281,19 @@ type MockProjectsServices_GetProject_Call struct {
 }
 
 // GetProject is a helper method to define mock.On call
-//   - pid interface{}
+//   - pid any
 //   - opt *gitlab.GetProjectOptions
 //   - options ...gitlab.RequestOptionFunc
-func (_e *MockProjectsServices_Expecter) GetProject(pid interface{}, opt interface{}, options ...interface{}) *MockProjectsServices_GetProject_Call {
+func (_e *MockProjectsServices_Expecter) GetProject(pid any, opt any, options ...any) *MockProjectsServices_GetProject_Call {
 	return &MockProjectsServices_GetProject_Call{Call: _e.mock.On("GetProject",
-		append([]interface{}{pid, opt}, options...)...)}
+		append([]any{pid, opt}, options...)...)}
 }
 
-func (_c *MockProjectsServices_GetProject_Call) Run(run func(pid interface{}, opt *gitlab.GetProjectOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_GetProject_Call {
+func (_c *MockProjectsServices_GetProject_Call) Run(run func(pid any, opt *gitlab.GetProjectOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_GetProject_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 interface{}
+		var arg0 any
 		if args[0] != nil {
-			arg0 = args[0].(interface{})
+			arg0 = args[0].(any)
 		}
 		var arg1 *gitlab.GetProjectOptions
 		if args[1] != nil {
@@ -310,13 +319,13 @@ func (_c *MockProjectsServices_GetProject_Call) Return(project *gitlab.Project, 
 	return _c
 }
 
-func (_c *MockProjectsServices_GetProject_Call) RunAndReturn(run func(pid interface{}, opt *gitlab.GetProjectOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Project, *gitlab.Response, error)) *MockProjectsServices_GetProject_Call {
+func (_c *MockProjectsServices_GetProject_Call) RunAndReturn(run func(pid any, opt *gitlab.GetProjectOptions, options ...gitlab.RequestOptionFunc) (*gitlab.Project, *gitlab.Response, error)) *MockProjectsServices_GetProject_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListProjectHooks provides a mock function for the type MockProjectsServices
-func (_mock *MockProjectsServices) ListProjectHooks(pid interface{}, opt *gitlab.ListProjectHooksOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error) {
+func (_mock *MockProjectsServices) ListProjectHooks(pid any, opt *gitlab.ListProjectHooksOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error) {
 	var tmpRet mock.Arguments
 	if len(options) > 0 {
 		tmpRet = _mock.Called(pid, opt, options)
@@ -332,24 +341,24 @@ func (_mock *MockProjectsServices) ListProjectHooks(pid interface{}, opt *gitlab
 	var r0 []*gitlab.ProjectHook
 	var r1 *gitlab.Response
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(interface{}, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error)); ok {
 		return returnFunc(pid, opt, options...)
 	}
-	if returnFunc, ok := ret.Get(0).(func(interface{}, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) []*gitlab.ProjectHook); ok {
+	if returnFunc, ok := ret.Get(0).(func(any, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) []*gitlab.ProjectHook); ok {
 		r0 = returnFunc(pid, opt, options...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*gitlab.ProjectHook)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(interface{}, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
+	if returnFunc, ok := ret.Get(1).(func(any, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) *gitlab.Response); ok {
 		r1 = returnFunc(pid, opt, options...)
 	} else {
 		if ret.Get(1) != nil {
 			r1 = ret.Get(1).(*gitlab.Response)
 		}
 	}
-	if returnFunc, ok := ret.Get(2).(func(interface{}, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) error); ok {
+	if returnFunc, ok := ret.Get(2).(func(any, *gitlab.ListProjectHooksOptions, ...gitlab.RequestOptionFunc) error); ok {
 		r2 = returnFunc(pid, opt, options...)
 	} else {
 		r2 = ret.Error(2)
@@ -363,19 +372,19 @@ type MockProjectsServices_ListProjectHooks_Call struct {
 }
 
 // ListProjectHooks is a helper method to define mock.On call
-//   - pid interface{}
+//   - pid any
 //   - opt *gitlab.ListProjectHooksOptions
 //   - options ...gitlab.RequestOptionFunc
-func (_e *MockProjectsServices_Expecter) ListProjectHooks(pid interface{}, opt interface{}, options ...interface{}) *MockProjectsServices_ListProjectHooks_Call {
+func (_e *MockProjectsServices_Expecter) ListProjectHooks(pid any, opt any, options ...any) *MockProjectsServices_ListProjectHooks_Call {
 	return &MockProjectsServices_ListProjectHooks_Call{Call: _e.mock.On("ListProjectHooks",
-		append([]interface{}{pid, opt}, options...)...)}
+		append([]any{pid, opt}, options...)...)}
 }
 
-func (_c *MockProjectsServices_ListProjectHooks_Call) Run(run func(pid interface{}, opt *gitlab.ListProjectHooksOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_ListProjectHooks_Call {
+func (_c *MockProjectsServices_ListProjectHooks_Call) Run(run func(pid any, opt *gitlab.ListProjectHooksOptions, options ...gitlab.RequestOptionFunc)) *MockProjectsServices_ListProjectHooks_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 interface{}
+		var arg0 any
 		if args[0] != nil {
-			arg0 = args[0].(interface{})
+			arg0 = args[0].(any)
 		}
 		var arg1 *gitlab.ListProjectHooksOptions
 		if args[1] != nil {
@@ -401,7 +410,7 @@ func (_c *MockProjectsServices_ListProjectHooks_Call) Return(projectHooks []*git
 	return _c
 }
 
-func (_c *MockProjectsServices_ListProjectHooks_Call) RunAndReturn(run func(pid interface{}, opt *gitlab.ListProjectHooksOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error)) *MockProjectsServices_ListProjectHooks_Call {
+func (_c *MockProjectsServices_ListProjectHooks_Call) RunAndReturn(run func(pid any, opt *gitlab.ListProjectHooksOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.ProjectHook, *gitlab.Response, error)) *MockProjectsServices_ListProjectHooks_Call {
 	_c.Call.Return(run)
 	return _c
 }

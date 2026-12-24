@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/zapier/kubechecks/pkg"
@@ -43,17 +44,13 @@ type Client interface {
 	// GetPullRequestFiles returns the list of files changed in a pull request
 	// Returns slice of file paths relative to repository root
 	GetPullRequestFiles(ctx context.Context, pr PullRequest) ([]string, error)
-	// DownloadArchive downloads a repository archive for a specific commit SHA
-	// Returns the archive URL that can be used to download the zip file
-	DownloadArchive(ctx context.Context, pr PullRequest) (string, error)
-	// GetAuthHeaders returns HTTP headers needed for authenticated archive downloads.
-	// For GitHub App auth, this fetches a fresh installation token, so the call may
-	// perform a network request and must be passed a context.
-	GetAuthHeaders(ctx context.Context) (map[string]string, error)
+	// GetArchive waits until the PR/MR's merge result is ready and returns the
+	// archive of it. It fails if the PR/MR can't be merged.
+	GetArchive(ctx context.Context, pr PullRequest) (Archive, error)
 	// GitCredentials returns HTTP basic-auth credentials (username, password) for
-	// git-over-HTTPS operations such as cloning policy and schema repositories. As with
-	// GetAuthHeaders, the password may be a short-lived token resolved per call, so this
-	// may perform a network request and must be passed a context.
+	// git-over-HTTPS operations such as cloning policy and schema repositories. The
+	// password may be a short-lived token resolved per call, so this may perform a
+	// network request and must be passed a context.
 	GitCredentials(ctx context.Context) (username, password string, err error)
 
 	// PostReviewSuggestions posts a PR review with inline code suggestions.
@@ -83,3 +80,36 @@ type AIReviewResult struct {
 	Result      msg.Result
 	Suggestions []ReviewSuggestion
 }
+
+// Archive is the zip of a PR/MR's merge result.
+type Archive struct {
+	// SHA is the commit the archive holds. It keys the archive cache.
+	SHA string
+	// Link returns where to download the archive from, for one download
+	// attempt. Call it again for each attempt: a pre-signed link expires
+	// within minutes.
+	Link func(ctx context.Context) (ArchiveLink, error)
+}
+
+// ArchiveLink is one download location of an Archive.
+type ArchiveLink struct {
+	URL string
+	// Headers are sent with the download, e.g. a token.
+	Headers map[string]string
+	// Signed is set for a pre-signed URL that carries its own credentials and
+	// expires; a 403 or 404 from it may only mean it went stale.
+	Signed bool
+}
+
+// StatusError is an API error with the HTTP status the VCS answered.
+type StatusError struct {
+	StatusCode int
+	Err        error
+}
+
+func (e *StatusError) Error() string { return e.Err.Error() }
+func (e *StatusError) Unwrap() error { return e.Err }
+
+// ErrNoArchiveLink marks a VCS answer that holds no usable download link.
+// Retrying gets the same answer, so it isn't retried.
+var ErrNoArchiveLink = errors.New("no usable archive download link")

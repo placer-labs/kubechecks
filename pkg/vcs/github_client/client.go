@@ -25,7 +25,7 @@ var tracer = otel.Tracer("pkg/vcs/github_client")
 
 // installationTokenSource fetches a fresh installation token. Implemented by
 // *ghinstallation.Transport in production; stubbed in tests to exercise the App auth
-// branch of GetAuthHeaders without spinning up a real JWT signer.
+// branch of gitToken without spinning up a real JWT signer.
 type installationTokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
@@ -34,17 +34,13 @@ type Client struct {
 	shurcoolClient *githubv4.Client
 	googleClient   *GClient
 	cfg            config.ServerConfig
-	// apiBaseURL is the REST API root, with a trailing slash, as go-github
-	// normalized it. Empty means github.com.
-	apiBaseURL string
 
-	// appTokenSource is set when the client is authenticated as a GitHub App. It is used
-	// by GetAuthHeaders to fetch a fresh installation token for archive downloads, since
-	// the archive downloader uses a separate http.Client and must attach the auth header
-	// itself rather than going through the SDK's authenticated transport.
+	// appTokenSource is set when the client is authenticated as a GitHub App. gitToken
+	// uses it to fetch a fresh installation token for git-over-HTTPS, which runs outside
+	// the SDK's authenticated transport.
 	appTokenSource installationTokenSource
 
-	// archiveRetry overrides retry parameters for DownloadArchive. Zero value uses defaults.
+	// archiveRetry overrides retry parameters for GetArchive. Zero value uses defaults.
 	archiveRetry retryConfig
 	// commentRetry does the same for UpdateMessage.
 	commentRetry retryConfig
@@ -127,7 +123,6 @@ func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 			Issues:       IssuesService{googleClient.Issues},
 		},
 		shurcoolClient: shurcoolClient,
-		apiBaseURL:     googleClient.BaseURL(),
 		username:       cfg.VcsUsername,
 		email:          cfg.VcsEmail,
 	}
@@ -199,7 +194,7 @@ func appBotLogin(ctx context.Context, cfg config.ServerConfig) (string, error) {
 
 // createHttpClient returns the authenticated http.Client used by the go-github SDK.
 // For GitHub App auth it also returns the underlying ghinstallation.Transport so callers
-// can fetch installation tokens directly (used by GetAuthHeaders for archive downloads).
+// can fetch installation tokens directly (used by gitToken for git-over-HTTPS).
 // For PAT auth the second return value is nil.
 func createHttpClient(cfg config.ServerConfig) (*http.Client, *ghinstallation.Transport, error) {
 	// Initialize the GitHub client with app key if provided
@@ -251,10 +246,9 @@ func (c *Client) CloneUsername() string {
 	}
 }
 
-// gitToken returns the secret used to authenticate git-over-HTTPS operations and archive
-// downloads. For GitHub App auth it fetches a fresh installation token from the underlying
+// gitToken returns the secret used to authenticate git-over-HTTPS operations. For GitHub App auth it fetches a fresh installation token from the underlying
 // transport (ghinstallation caches and refreshes it); for PAT auth it returns the static
-// VcsToken. These paths bypass the SDK's authenticated transport, so the token must be
+// VcsToken. Git bypasses the SDK's authenticated transport, so the token must be
 // resolved explicitly here.
 func (c *Client) gitToken(ctx context.Context) (string, error) {
 	if c.appTokenSource != nil {
@@ -265,23 +259,6 @@ func (c *Client) gitToken(ctx context.Context) (string, error) {
 		return t, nil
 	}
 	return c.cfg.VcsToken, nil
-}
-
-// GetAuthHeaders returns HTTP headers needed for authenticated archive downloads.
-// For GitHub App auth it fetches a fresh installation token from the underlying transport;
-// for PAT auth it returns the configured token. GitHub accepts both `Bearer <token>` and
-// `token <token>`; Bearer is the modern form.
-func (c *Client) GetAuthHeaders(ctx context.Context) (map[string]string, error) {
-	token, err := c.gitToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if token == "" {
-		return nil, errors.New("no GitHub credentials configured for archive download")
-	}
-	return map[string]string{
-		"Authorization": fmt.Sprintf("Bearer %s", token),
-	}, nil
 }
 
 // GitCredentials returns HTTP basic-auth credentials for git-over-HTTPS operations
