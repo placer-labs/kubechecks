@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	affectedappsmocks "github.com/zapier/kubechecks/mocks/affected_apps/mocks"
 	generatorsmocks "github.com/zapier/kubechecks/mocks/generator/mocks"
@@ -22,7 +21,7 @@ import (
 )
 
 func appSetNamed(name string) v1alpha1.ApplicationSet {
-	return v1alpha1.ApplicationSet{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	return v1alpha1.ApplicationSet{Name: name}
 }
 
 func TestGenerateListOfAffectedApps_RecoversGeneratorPanic(t *testing.T) {
@@ -30,7 +29,7 @@ func TestGenerateListOfAffectedApps_RecoversGeneratorPanic(t *testing.T) {
 	gen.On("GenerateApplicationSetApps", mock.Anything, mock.MatchedBy(func(a v1alpha1.ApplicationSet) bool { return a.Name == "broken" }), mock.Anything, mock.Anything).
 		Run(func(mock.Arguments) { panic("nil pointer dereference") })
 	gen.On("GenerateApplicationSetApps", mock.Anything, mock.MatchedBy(func(a v1alpha1.ApplicationSet) bool { return a.Name == "working" }), mock.Anything, mock.Anything).
-		Return([]v1alpha1.Application{{ObjectMeta: metav1.ObjectMeta{Name: "app1"}, Spec: v1alpha1.ApplicationSpec{Source: &v1alpha1.ApplicationSource{Path: "app1"}}}}, nil)
+		Return([]v1alpha1.Application{{Name: "app1", Spec: v1alpha1.ApplicationSpec{Source: &v1alpha1.ApplicationSource{Path: "app1"}}}}, nil)
 
 	matcher := new(affectedappsmocks.MockMatcher)
 	matcher.On("AffectedApps", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(affected_apps.AffectedItems{
