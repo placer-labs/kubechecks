@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
+
+	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
 // HTTPError is returned when the archive server responds with a non-200 status code.
@@ -28,6 +31,29 @@ type HTTPError struct {
 func (e *HTTPError) Error() string {
 	return fmt.Sprintf("HTTP %d %s - URL: %s - Response: %s",
 		e.StatusCode, http.StatusText(e.StatusCode), e.URL, e.Body)
+}
+
+// staleLinkError marks a 403 or 404 from a pre-signed download link. The
+// link may just have expired, and the next attempt asks for a fresh one, so
+// it is retried.
+type staleLinkError struct{ err error }
+
+func (e *staleLinkError) Error() string { return e.err.Error() }
+func (e *staleLinkError) Unwrap() error { return e.err }
+
+// httpStatus returns the HTTP status behind a failed download: the download
+// itself (HTTPError) or the VCS API call that asked for the link
+// (vcs.StatusError).
+func httpStatus(err error) (int, bool) {
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode, true
+	}
+	var statusErr *vcs.StatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode, true
+	}
+	return 0, false
 }
 
 // extractError wraps failures that occur during local zip extraction.
@@ -57,7 +83,7 @@ func NewDownloader() *Downloader {
 func (d *Downloader) DownloadAndExtract(ctx context.Context, archiveURL, targetDir string, authHeaders map[string]string) (string, error) {
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Str("target_dir", targetDir).
 		Msg("downloading and extracting archive")
 
@@ -78,7 +104,7 @@ func (d *Downloader) DownloadAndExtract(ctx context.Context, archiveURL, targetD
 	}
 
 	log.Info().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Str("extracted_path", extractedPath).
 		Msg("archive downloaded and extracted successfully")
 
@@ -95,7 +121,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
 	if err != nil {
 		archiveDownloadFailed.Inc()
-		return nil, errors.Wrap(err, "failed to create request")
+		return nil, errors.Errorf("failed to create request for %s", redactURL(archiveURL))
 	}
 
 	// Add authentication headers
@@ -107,6 +133,11 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
 		archiveDownloadFailed.Inc()
+		// The *url.Error carries the URL; keep a signed link's query out of logs.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = redactURL(urlErr.URL)
+		}
 		return nil, errors.Wrap(err, "failed to download archive")
 	}
 	defer func() {
@@ -118,7 +149,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	// Log response details for debugging
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Int("status_code", resp.StatusCode).
 		Str("content_type", resp.Header.Get("Content-Type")).
 		Int64("content_length", resp.ContentLength).
@@ -135,7 +166,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	previewLen := min(len(data), 16)
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Int("bytes_read", len(data)).
 		Str("first_bytes_hex", fmt.Sprintf("%x", data[:previewLen])).
 		Msg("read response body")
@@ -147,7 +178,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 		if len(bodySnippet) > 500 {
 			bodySnippet = bodySnippet[:500] + "..."
 		}
-		return nil, &HTTPError{StatusCode: resp.StatusCode, URL: archiveURL, Body: bodySnippet}
+		return nil, &HTTPError{StatusCode: resp.StatusCode, URL: redactURL(archiveURL), Body: bodySnippet}
 	}
 
 	archiveDownloadSuccess.Inc()
@@ -155,7 +186,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Int("size_bytes", len(data)).
 		Msg("archive downloaded")
 
@@ -276,9 +307,14 @@ func isRetriableDownloadError(ctx context.Context, err error) bool {
 	if errors.As(err, &extErr) {
 		return false
 	}
-	var httpErr *HTTPError
-	if errors.As(err, &httpErr) {
-		sc := httpErr.StatusCode
+	if errors.Is(err, vcs.ErrNoArchiveLink) {
+		return false
+	}
+	var stale *staleLinkError
+	if errors.As(err, &stale) {
+		return true
+	}
+	if sc, ok := httpStatus(err); ok {
 		// 404: archive may not be ready on CDN yet; 429: rate limited; 5xx: transient server errors
 		return sc == http.StatusNotFound ||
 			sc == http.StatusTooManyRequests ||
@@ -346,4 +382,18 @@ func (d *Downloader) extractFile(file *zip.File, root *os.Root) error {
 	}
 
 	return nil
+}
+
+// redactURL is a download URL fit for logs and error messages: a pre-signed
+// link carries its credential in the query string, so the query is left out.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	if u.RawQuery != "" {
+		u.RawQuery = "REDACTED"
+	}
+	u.User = nil
+	return u.String()
 }

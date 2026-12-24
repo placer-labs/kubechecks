@@ -2,6 +2,7 @@ package archive
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,6 +11,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
 // Cache manages a persistent cache of downloaded and extracted archives
@@ -20,6 +23,9 @@ type Cache struct {
 	ttl        time.Duration
 	downloader *Downloader
 	done       chan struct{}
+	// retryDelay is the wait before the first retry of a failed download;
+	// it doubles after each retry.
+	retryDelay time.Duration
 
 	// Prevents thundering herd - ensures only one download per archive happens
 	downloadGroup singleflight.Group
@@ -50,6 +56,7 @@ func NewCache(cfg Config) (*Cache, error) {
 		ttl:        cfg.TTL,
 		downloader: NewDownloader(),
 		done:       make(chan struct{}),
+		retryDelay: 10 * time.Second,
 	}
 
 	// Create base directory
@@ -78,13 +85,16 @@ func NewCache(cfg Config) (*Cache, error) {
 // contexts are not blocked during sleep intervals. Each attempt is its own
 // singleflight call — concurrent callers for the same SHA are still coalesced
 // per attempt, they just don't wait through each other's backoff windows.
-func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA string, authHeaders map[string]string) (string, error) {
+//
+// Each attempt asks the VCS for a fresh download link, since a pre-signed
+// link may have expired since the last one.
+func (c *Cache) GetOrDownload(ctx context.Context, archive vcs.Archive) (string, error) {
+	mergeCommitSHA := archive.SHA
 	// Fast path: check cache before entering the retry loop.
 	if path, ok := c.acquire(mergeCommitSHA); ok {
 		archiveCacheHits.Inc()
 		log.Debug().
 			Caller().
-			Str("archive_url", archiveURL).
 			Str("merge_commit_sha", mergeCommitSHA).
 			Str("path", path).
 			Msg("using cached archive")
@@ -93,25 +103,20 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 
 	archiveCacheMisses.Inc()
 	log.Info().
-		Str("archive_url", archiveURL).
 		Str("merge_commit_sha", mergeCommitSHA).
 		Msg("downloading archive to cache")
 
 	// Using merge_commit_sha directly as it is globally unique.
 	targetDir := filepath.Join(c.baseDir, mergeCommitSHA)
 
-	const (
-		maxDownloadAttempts  = 3
-		downloadInitialDelay = 10 * time.Second
-	)
-	retryDelay := downloadInitialDelay
+	const maxDownloadAttempts = 3
+	retryDelay := c.retryDelay
 	var lastErr error
 
 	for attempt := range maxDownloadAttempts {
 		if attempt > 0 {
 			log.Info().
 				Caller().
-				Str("archive_url", archiveURL).
 				Str("merge_commit_sha", mergeCommitSHA).
 				Int("attempt", attempt+1).
 				Int("max_attempts", maxDownloadAttempts).
@@ -146,8 +151,17 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 				log.Warn().Err(removeErr).Str("dir", targetDir).Msg("failed to clean up partial archive directory before download")
 			}
 
-			extractedPath, err := c.downloader.DownloadAndExtract(ctx, archiveURL, targetDir, authHeaders)
+			link, err := archive.Link(ctx)
 			if err != nil {
+				return nil, errors.Wrap(err, "failed to get archive download link")
+			}
+			extractedPath, err := c.downloader.DownloadAndExtract(ctx, link.URL, targetDir, link.Headers)
+			if err != nil {
+				var httpErr *HTTPError
+				if errors.As(err, &httpErr) && link.Signed &&
+					(httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound) {
+					err = &staleLinkError{err: err}
+				}
 				return nil, errors.Wrap(err, "failed to download and extract archive")
 			}
 
@@ -160,7 +174,6 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 			c.lock.Unlock()
 
 			log.Info().
-				Str("archive_url", archiveURL).
 				Str("merge_commit_sha", mergeCommitSHA).
 				Str("path", extractedPath).
 				Msg("archive downloaded and cached")
@@ -190,7 +203,6 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 			log.Debug().
 				Caller().
 				Err(lastErr).
-				Str("archive_url", archiveURL).
 				Msg("archive download error is not retriable")
 			break
 		}
@@ -198,7 +210,6 @@ func (c *Cache) GetOrDownload(ctx context.Context, archiveURL, mergeCommitSHA st
 		log.Warn().
 			Caller().
 			Err(lastErr).
-			Str("archive_url", archiveURL).
 			Int("attempt", attempt+1).
 			Int("max_attempts", maxDownloadAttempts).
 			Msg("transient archive download failure")
@@ -244,7 +255,6 @@ func (c *Cache) Release(archiveURL, mergeCommitSHA string) {
 
 	log.Debug().
 		Caller().
-		Str("archive_url", archiveURL).
 		Str("merge_commit_sha", mergeCommitSHA).
 		Int32("ref_count", newCount).
 		Msg("released archive reference")

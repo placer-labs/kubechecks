@@ -18,10 +18,19 @@ func NewMockPullRequestsServices(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockPullRequestsServices {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockPullRequestsServices{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -86,7 +95,7 @@ type MockPullRequestsServices_CreateReview_Call struct {
 //   - repo string
 //   - number int
 //   - review *github.PullRequestReviewRequest
-func (_e *MockPullRequestsServices_Expecter) CreateReview(ctx interface{}, owner interface{}, repo interface{}, number interface{}, review interface{}) *MockPullRequestsServices_CreateReview_Call {
+func (_e *MockPullRequestsServices_Expecter) CreateReview(ctx any, owner any, repo any, number any, review any) *MockPullRequestsServices_CreateReview_Call {
 	return &MockPullRequestsServices_CreateReview_Call{Call: _e.mock.On("CreateReview", ctx, owner, repo, number, review)}
 }
 
@@ -171,7 +180,7 @@ type MockPullRequestsServices_DeleteComment_Call struct {
 //   - owner string
 //   - repo string
 //   - commentID int64
-func (_e *MockPullRequestsServices_Expecter) DeleteComment(ctx interface{}, owner interface{}, repo interface{}, commentID interface{}) *MockPullRequestsServices_DeleteComment_Call {
+func (_e *MockPullRequestsServices_Expecter) DeleteComment(ctx any, owner any, repo any, commentID any) *MockPullRequestsServices_DeleteComment_Call {
 	return &MockPullRequestsServices_DeleteComment_Call{Call: _e.mock.On("DeleteComment", ctx, owner, repo, commentID)}
 }
 
@@ -259,7 +268,7 @@ type MockPullRequestsServices_Get_Call struct {
 //   - owner string
 //   - repo string
 //   - number int
-func (_e *MockPullRequestsServices_Expecter) Get(ctx interface{}, owner interface{}, repo interface{}, number interface{}) *MockPullRequestsServices_Get_Call {
+func (_e *MockPullRequestsServices_Expecter) Get(ctx any, owner any, repo any, number any) *MockPullRequestsServices_Get_Call {
 	return &MockPullRequestsServices_Get_Call{Call: _e.mock.On("Get", ctx, owner, repo, number)}
 }
 
@@ -346,7 +355,7 @@ type MockPullRequestsServices_GetRaw_Call struct {
 //   - repo string
 //   - number int
 //   - opts github.RawOptions
-func (_e *MockPullRequestsServices_Expecter) GetRaw(ctx interface{}, owner interface{}, repo interface{}, number interface{}, opts interface{}) *MockPullRequestsServices_GetRaw_Call {
+func (_e *MockPullRequestsServices_Expecter) GetRaw(ctx any, owner any, repo any, number any, opts any) *MockPullRequestsServices_GetRaw_Call {
 	return &MockPullRequestsServices_GetRaw_Call{Call: _e.mock.On("GetRaw", ctx, owner, repo, number, opts)}
 }
 
@@ -439,7 +448,7 @@ type MockPullRequestsServices_List_Call struct {
 //   - owner string
 //   - repo string
 //   - opts *github.PullRequestListOptions
-func (_e *MockPullRequestsServices_Expecter) List(ctx interface{}, owner interface{}, repo interface{}, opts interface{}) *MockPullRequestsServices_List_Call {
+func (_e *MockPullRequestsServices_Expecter) List(ctx any, owner any, repo any, opts any) *MockPullRequestsServices_List_Call {
 	return &MockPullRequestsServices_List_Call{Call: _e.mock.On("List", ctx, owner, repo, opts)}
 }
 
@@ -511,7 +520,7 @@ type MockPullRequestsServices_ListCommentsIter_Call struct {
 //   - repo string
 //   - number int
 //   - opts *github.PullRequestListCommentsOptions
-func (_e *MockPullRequestsServices_Expecter) ListCommentsIter(ctx interface{}, owner interface{}, repo interface{}, number interface{}, opts interface{}) *MockPullRequestsServices_ListCommentsIter_Call {
+func (_e *MockPullRequestsServices_Expecter) ListCommentsIter(ctx any, owner any, repo any, number any, opts any) *MockPullRequestsServices_ListCommentsIter_Call {
 	return &MockPullRequestsServices_ListCommentsIter_Call{Call: _e.mock.On("ListCommentsIter", ctx, owner, repo, number, opts)}
 }
 
@@ -588,7 +597,7 @@ type MockPullRequestsServices_ListFilesIter_Call struct {
 //   - repo string
 //   - number int
 //   - opts *github.ListOptions
-func (_e *MockPullRequestsServices_Expecter) ListFilesIter(ctx interface{}, owner interface{}, repo interface{}, number interface{}, opts interface{}) *MockPullRequestsServices_ListFilesIter_Call {
+func (_e *MockPullRequestsServices_Expecter) ListFilesIter(ctx any, owner any, repo any, number any, opts any) *MockPullRequestsServices_ListFilesIter_Call {
 	return &MockPullRequestsServices_ListFilesIter_Call{Call: _e.mock.On("ListFilesIter", ctx, owner, repo, number, opts)}
 }
 

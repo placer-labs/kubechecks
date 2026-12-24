@@ -11,12 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zapier/kubechecks/pkg/config"
-	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
 // GitHub Enterprise may be configured with the bare host or with /api/v3.
-// Either way REST goes to /api/v3/, GraphQL to /api/graphql, and archives
-// are fetched from the REST root.
+// Either way REST goes to /api/v3/ and GraphQL to /api/graphql.
 func TestEnterpriseURLs(t *testing.T) {
 	for name, base := range map[string]string{
 		"bare host":        "",
@@ -46,19 +44,9 @@ func TestEnterpriseURLs(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			assert.Equal(t, srv.URL+"/api/v3/", c.apiBaseURL)
-
 			var q struct{ Viewer struct{ Login string } }
 			require.NoError(t, c.shurcoolClient.Query(context.Background(), &q, nil))
 			assert.Equal(t, []string{"/api/graphql"}, paths)
-
-			c.googleClient.PullRequests = NewMockPullRequestsServicesWithGet(t, prResponse{
-				headSHA: "sha1", mergeCommitSHA: "merge-sha", mergeable: new(true),
-			})
-			c.archiveRetry = fastRetry
-			url, err := c.DownloadArchive(context.Background(), vcs.PullRequest{Owner: "org", Name: "repo", SHA: "sha1"})
-			require.NoError(t, err)
-			assert.Equal(t, srv.URL+"/api/v3/repos/org/repo/zipball/merge-sha", url)
 		})
 	}
 }
