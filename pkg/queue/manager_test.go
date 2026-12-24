@@ -3,7 +3,9 @@ package queue
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,6 +72,7 @@ func TestNewCommitCancelsRunningCheck(t *testing.T) {
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
 
 	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
@@ -151,6 +154,7 @@ func TestShutdownNotifiesQueuedRequestsRightAway(t *testing.T) {
 	qm := NewQueueManager(Config{CancelGrace: time.Second}, blockingCheck(started, causes))
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	notified := make(chan int, 2)
 	client.On("PostMessage", mock.Anything, mock.Anything, mock.MatchedBy(func(m string) bool {
 		return strings.Contains(m, "shutting down") && strings.Contains(m, "kubechecks again")
@@ -342,6 +346,7 @@ func TestLateOlderCommitDoesNotCancelHeadCheck(t *testing.T) {
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("two", nil)
 
 	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
@@ -366,6 +371,7 @@ func TestForcePushBackSupersedes(t *testing.T) {
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("one", nil)
 
 	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "two")))
@@ -399,6 +405,7 @@ func TestHeadLookupFailureStopsNothing(t *testing.T) {
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("", errors.New("api down"))
 
 	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
@@ -425,6 +432,7 @@ func TestLaggingHeadReadDoesNotDropNewPush(t *testing.T) {
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("two", nil).Once()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
 
@@ -456,6 +464,7 @@ func TestLateEventQueuedAfterTheHeadDoesNotSkipIt(t *testing.T) {
 	t.Cleanup(func() { qm.cancelAll(nil) })
 
 	client := vcsmocks.NewMockClient(t)
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
 
 	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
@@ -470,6 +479,173 @@ func TestLateEventQueuedAfterTheHeadDoesNotSkipIt(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the head commit was skipped")
 	}
+}
+
+// statusRecorder records the commit statuses set through a mock client.
+type statusRecorder struct {
+	mu       sync.Mutex
+	statuses map[string][]pkg.CommitState
+}
+
+func recordStatuses(t *testing.T, client *vcsmocks.MockClient) *statusRecorder {
+	t.Helper()
+	r := &statusRecorder{statuses: map[string][]pkg.CommitState{}}
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, pr vcs.PullRequest, s pkg.CommitState) error {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.statuses[pr.SHA] = append(r.statuses[pr.SHA], s)
+			return nil
+		}).Maybe()
+	return r
+}
+
+func (r *statusRecorder) of(sha string) []pkg.CommitState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.statuses[sha])
+}
+
+// A queued request is reported as queued, and the check starts only after
+// that status call returned, so the queued status can't land after the
+// check's own.
+func TestQueuedStatusIsSetBeforeTheCheckStarts(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	rec := recordStatuses(t, client)
+	ran := make(chan []pkg.CommitState, 1)
+	qm := NewQueueManager(Config{}, func(_ context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		ran <- rec.of(pr.SHA)
+		return nil
+	})
+	t.Cleanup(func() { _ = qm.Shutdown(context.Background()) })
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
+	select {
+	case seen := <-ran:
+		assert.Equal(t, []pkg.CommitState{pkg.StateQueued}, seen)
+	case <-time.After(5 * time.Second):
+		t.Fatal("check never ran")
+	}
+}
+
+// A queued request skipped because the PR moved on gets a final status, so
+// its commit doesn't stay queued.
+func TestSupersededQueuedRequestIsSkipped(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	// two is the head when it arrives, then three is pushed.
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("two", nil).Once()
+	client.EXPECT().GetPullRequestHeadSHA(mock.Anything, mock.Anything).Return("three", nil)
+	rec := recordStatuses(t, client)
+	started := make(chan vcs.PullRequest, 3)
+	causes := make(chan error, 3)
+	finish := make(chan struct{})
+	check := blockingCheck(started, causes)
+	qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, ctr container.Container, p []checks.ProcessorEntry, ai AIReviewChecker) error {
+		err := check(ctx, pr, ctr, p, ai)
+		<-finish
+		return err
+	})
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "one")))
+	<-started
+	two := prWithClient(client, "two")
+	require.NoError(t, qm.Enqueue(context.Background(), two))
+	require.NoError(t, qm.Enqueue(context.Background(), prWithClient(client, "three")))
+	close(finish)
+	assert.Equal(t, "three", (<-started).SHA)
+	assert.Eventually(t, func() bool {
+		s := rec.of("two")
+		return len(s) == 2 && s[0] == pkg.StateQueued && s[1] == pkg.StateSkip
+	}, 5*time.Second, 10*time.Millisecond, "statuses for two: %v", rec.of("two"))
+}
+
+// Requests dropped by shutdown get an error status before the comment.
+func TestDroppedRequestGetsErrorStatus(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	rec := recordStatuses(t, client)
+	client.EXPECT().PostMessage(mock.Anything, mock.Anything, mock.Anything).Return(&msg.Message{}, nil).Maybe()
+
+	rq := &RepoQueue{repoURL: "r"}
+	request := newCheckRequest(prWithClient(client, "one"))
+	go postQueuedStatus(request)
+	rq.notifyDropped(context.Background(), []*CheckRequest{request})
+	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, rec.of("one"))
+}
+
+// A dropped request's error status waits for its queued status call without
+// cancelling it, since a cancelled write the VCS already received could still
+// land after the error. A slow status call doesn't hold up the comment.
+func TestDroppedRequestWaitsForTheQueuedStatusCall(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var got []pkg.CommitState
+	var queuedCtxErr error
+	client.EXPECT().CommitStatus(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ vcs.PullRequest, s pkg.CommitState) error {
+			if s == pkg.StateQueued {
+				<-release
+				mu.Lock()
+				queuedCtxErr = ctx.Err()
+				mu.Unlock()
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, s)
+			return nil
+		})
+	commented := make(chan struct{})
+	client.EXPECT().PostMessage(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, vcs.PullRequest, string) (*msg.Message, error) {
+			close(commented)
+			return &msg.Message{}, nil
+		})
+
+	rq := &RepoQueue{repoURL: "r"}
+	request := newCheckRequest(prWithClient(client, "one"))
+	go postQueuedStatus(request)
+	dropped := make(chan struct{})
+	go func() {
+		rq.notifyDropped(context.Background(), []*CheckRequest{request})
+		close(dropped)
+	}()
+
+	select {
+	case <-commented:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the comment waited for the status call")
+	}
+	close(release)
+	<-dropped
+	mu.Lock()
+	defer mu.Unlock()
+	require.NoError(t, queuedCtxErr)
+	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, got)
+}
+
+// A request the worker picked up just before Shutdown, while its queued
+// status call was still running, is dropped rather than started.
+func TestShutdownDuringTheQueuedWaitDropsTheRequest(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	rec := recordStatuses(t, client)
+	client.EXPECT().PostMessage(mock.Anything, mock.Anything, mock.Anything).Return(&msg.Message{}, nil).Once()
+	rq := &RepoQueue{
+		repoURL: "r",
+		rootCtx: context.Background(),
+		done:    make(chan struct{}),
+		running: map[int]runningCheck{},
+		latest:  map[int]latestCommit{},
+		processFunc: func(context.Context, vcs.PullRequest, container.Container, []checks.ProcessorEntry, AIReviewChecker) error {
+			t.Error("a check started after shutdown")
+			return nil
+		},
+	}
+	request := newCheckRequest(prWithClient(client, "one"))
+	close(rq.done)
+	go postQueuedStatus(request)
+	rq.processRequest(request)
+	assert.Equal(t, []pkg.CommitState{pkg.StateQueued, pkg.StateError}, rec.of("one"))
 }
 
 // supersedeIfHead cancels only the run it was started for, only while its
@@ -503,5 +679,34 @@ func TestSupersedeIfHeadCancelsOnlyItsRun(t *testing.T) {
 			rq.supersedeIfHead(request, 1)
 			assert.Equal(t, tc.want, cancelled)
 		})
+	}
+}
+
+// The catch-up doesn't queue a commit a webhook already queued.
+func TestCatchUpSkipsQueuedCommit(t *testing.T) {
+	started := make(chan vcs.PullRequest, 4)
+	release := make(chan struct{})
+	qm := NewQueueManager(Config{}, func(ctx context.Context, pr vcs.PullRequest, _ container.Container, _ []checks.ProcessorEntry, _ AIReviewChecker) error {
+		started <- pr
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	t.Cleanup(func() { qm.cancelAll(nil) })
+
+	webhook := prAt("one")
+	webhook.PullRequest.Trigger = vcs.TriggerOpened
+	require.NoError(t, qm.Enqueue(context.Background(), webhook))
+	<-started
+	catchUp := prAt("one")
+	catchUp.PullRequest.Trigger = vcs.TriggerCatchUp
+	require.NoError(t, qm.Enqueue(context.Background(), catchUp))
+	close(release)
+	select {
+	case pr := <-started:
+		t.Fatalf("commit %s checked again (trigger %d)", pr.SHA, pr.Trigger)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

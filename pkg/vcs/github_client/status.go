@@ -18,7 +18,7 @@ func toGithubCommitStatus(state pkg.CommitState) *string {
 		return new("error")
 	case pkg.StateFailure:
 		return new("failure")
-	case pkg.StateRunning:
+	case pkg.StateQueued, pkg.StateRunning:
 		return new("pending")
 	case pkg.StateSuccess, pkg.StateWarning, pkg.StateNone, pkg.StateSkip:
 		return new("success")

@@ -36,6 +36,7 @@ var stateEmoji = map[pkg.CommitState]string{
 	pkg.StateNone:    "",
 	pkg.StateSkip:    ":fast_forward:",
 	pkg.StateSuccess: ":white_check_mark:",
+	pkg.StateQueued:  ":hourglass:",
 	pkg.StateRunning: ":runner:",
 	pkg.StateWarning: ":warning:",
 	pkg.StateFailure: ":red_circle:",

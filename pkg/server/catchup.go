@@ -31,11 +31,20 @@ type catchUp struct {
 	accept  func(vcs.PullRequest) bool
 	enqueue func(context.Context, vcs.PullRequest) error
 
-	pollInterval  time.Duration
-	retryInterval time.Duration
-	retries       int
-	now           func() time.Time
+	// identifier is the instance's; without one, the status read is the one
+	// every instance without an identifier sets.
+	identifier string
+	// maxPerRepo bounds the checks queued per repository, leaving room in
+	// its queue for webhooks.
+	maxPerRepo int
+
+	pollInterval time.Duration
+	now          func() time.Time
 }
+
+// pendingWaitMargin is added to the shutdown timeout before a pending status
+// counts as lost.
+const pendingWaitMargin = time.Minute
 
 // catchUpRepos are the configured repositories, with blanks dropped.
 func catchUpRepos(repos []string) []string {
@@ -50,11 +59,10 @@ func catchUpRepos(repos []string) []string {
 
 // newCatchUp wires the catch-up to the server's queue and gates.
 func (s *Server) newCatchUp(pendingStaleAfter time.Duration) *catchUp {
-	// a pod shutting down sets its checks' final status within this
-	wait := s.ctr.Config.ShutdownTimeout
-	if wait <= 0 {
-		wait = time.Minute
-	}
+	// A pod shutting down sets its checks' final status within its shutdown
+	// timeout. In a rolling update it gets SIGTERM only once this pod is
+	// ready and the old one is scaled down, hence the margin.
+	wait := max(s.ctr.Config.ShutdownTimeout, 0) + pendingWaitMargin
 	hooks := NewVCSHookHandler(s.ctr, s.processors, s.aiReviewChecker, s.queueManager)
 	return &catchUp{
 		client:            s.ctr.VcsClient,
@@ -63,7 +71,10 @@ func (s *Server) newCatchUp(pendingStaleAfter time.Duration) *catchUp {
 		pendingWait:       wait,
 		ready:             s.appsLoaded,
 		accept:            hooks.passesLabelFilter,
+		identifier:        s.ctr.Config.Identifier,
+		maxPerRepo:        max(s.ctr.Config.MaxRepoWorkerQueueSize, 2) / 2,
 		enqueue: func(ctx context.Context, pr vcs.PullRequest) error {
+			pr.Trigger = vcs.TriggerCatchUp
 			return s.queueManager.Enqueue(ctx, queue.EnqueueParams{
 				PullRequest:     pr,
 				Container:       s.ctr,
@@ -71,10 +82,8 @@ func (s *Server) newCatchUp(pendingStaleAfter time.Duration) *catchUp {
 				AIReviewChecker: s.aiReviewChecker,
 			})
 		},
-		pollInterval:  time.Second,
-		retryInterval: 10 * time.Second,
-		retries:       5,
-		now:           time.Now,
+		pollInterval: time.Second,
+		now:          time.Now,
 	}
 }
 
@@ -104,6 +113,9 @@ func (c *catchUp) run(ctx context.Context) {
 		}
 	}
 	log.Info().Strs("repos", c.repos).Msg("checking open pull requests missed while kubechecks was down")
+	if c.identifier == "" {
+		log.Warn().Msg("catch-up without an identifier reads the plain \"kubechecks\" status, which any other instance without an identifier on these repositories sets too")
+	}
 	var pending []pendingCheck
 	for _, repo := range c.repos {
 		p, err := c.repo(ctx, repo)
@@ -146,8 +158,16 @@ func (c *catchUp) repo(ctx context.Context, repo string) ([]pendingCheck, error)
 		}
 		switch {
 		case !status.Found:
-			if err := c.enqueueWithRetry(ctx, pr); err != nil {
+			if queued >= c.maxPerRepo {
+				log.Warn().Str("repo", repo).Int("max", c.maxPerRepo).Msg("queued as many missed checks as leaves room for webhooks, skipping the rest")
+				return pending, nil
+			}
+			full, err := c.enqueue1(ctx, pr)
+			if err != nil {
 				return pending, err
+			}
+			if full {
+				return pending, nil
 			}
 			queued++
 		case c.mayBeLost(status):
@@ -194,31 +214,24 @@ func (c *catchUp) recheckPending(ctx context.Context, pending []pendingCheck) er
 		if status != p.status {
 			continue // a final status, or a new check, arrived meanwhile
 		}
-		if err := c.enqueueWithRetry(ctx, p.pr); err != nil {
+		if _, err := c.enqueue1(ctx, p.pr); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// enqueueWithRetry queues the check, waiting for room while the repository's
-// queue is full. Unlike a webhook, the catch-up posts nothing on the PR when
-// it gives up.
-func (c *catchUp) enqueueWithRetry(ctx context.Context, pr vcs.PullRequest) error {
-	var err error
-	for attempt := 0; ; attempt++ {
-		if err = c.enqueue(ctx, pr); err == nil || errors.Is(err, queue.ErrShuttingDown) {
-			return err
-		}
-		if attempt >= c.retries {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(c.retryInterval):
-		}
+// enqueue1 queues one check. A full queue is reported, not retried, and
+// nothing is posted on the PR: unlike a webhook, nobody is waiting for it.
+func (c *catchUp) enqueue1(ctx context.Context, pr vcs.PullRequest) (full bool, err error) {
+	err = c.enqueue(ctx, pr)
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.Is(err, queue.ErrShuttingDown):
+		return false, err
+	default:
+		log.Warn().Err(err).Str("repo", pr.FullName).Int("check_id", pr.CheckID).Msg("could not queue a missed check, skipping the repository's rest")
+		return true, nil
 	}
-	log.Warn().Err(err).Str("repo", pr.FullName).Int("check_id", pr.CheckID).Msg("could not queue a missed check, skipping it")
-	return nil
 }

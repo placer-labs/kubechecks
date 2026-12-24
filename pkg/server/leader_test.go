@@ -36,6 +36,7 @@ func newReplica(t *testing.T, clientset *fake.Clientset, identity string, releas
 		Run(func(mock.Arguments) { r.catchUps.Add(1) }).
 		Return([]vcs.PullRequest{{CloneURL: "https://github.com/owner/repo.git", CheckID: 1, SHA: "abc"}}, nil).Maybe()
 	client.On("GetCommitStatus", mock.Anything, mock.Anything).Return(vcs.CheckStatus{}, nil).Maybe()
+	client.On("CommitStatus", mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe() // "queued"
 
 	cfg := config.ServerConfig{CatchupRepos: []string{"owner/repo"}, CheckTimeout: time.Hour}
 	r.srv = NewServer(container.Container{VcsClient: client, Config: cfg}, nil, nil)
