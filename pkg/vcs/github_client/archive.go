@@ -48,6 +48,21 @@ func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archiv
 		mergeCommitAvailable := ghPR.MergeCommitSHA != nil && *ghPR.MergeCommitSHA != ""
 		mergeComputed := ghPR.Mergeable != nil // nil means GitHub is still computing
 
+		// If GitHub has finished computing and determined the PR is not mergeable
+		// for the current HEAD, short-circuit instead of waiting through all backoff intervals.
+		// This comes first: GitHub may still return the merge commit of an earlier head.
+		// We require headSHAMatches because if the API is still serving stale PR data,
+		// Mergeable reflects the previous commit and may flip once the API catches up.
+		if headSHAMatches && mergeComputed && !*ghPR.Mergeable {
+			log.Warn().
+				Caller().
+				Str("repo", pr.FullName).
+				Int("pr_number", pr.CheckID).
+				Str("head_sha", pr.SHA).
+				Msg("PR is not mergeable (has conflicts); stopping retries")
+			return vcs.Archive{}, errors.New("PR is not mergeable (has conflicts)")
+		}
+
 		if headSHAMatches && mergeCommitAvailable && mergeComputed {
 			// Success - merge commit SHA is ready AND corresponds to the current HEAD
 			log.Debug().
@@ -59,20 +74,6 @@ func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archiv
 				Bool("mergeable", *ghPR.Mergeable).
 				Msg("merge commit SHA is current and ready")
 			break
-		}
-
-		// If GitHub has finished computing and determined the PR is not mergeable
-		// for the current HEAD, short-circuit instead of waiting through all backoff intervals.
-		// We require headSHAMatches because if the API is still serving stale PR data,
-		// Mergeable reflects the previous commit and may flip once the API catches up.
-		if headSHAMatches && mergeComputed && !*ghPR.Mergeable {
-			log.Warn().
-				Caller().
-				Str("repo", pr.FullName).
-				Int("pr_number", pr.CheckID).
-				Str("head_sha", pr.SHA).
-				Msg("PR is not mergeable (has conflicts); stopping retries")
-			return vcs.Archive{}, errors.New("PR is not mergeable (has conflicts)")
 		}
 
 		// If this is the last attempt, fail with detailed info
