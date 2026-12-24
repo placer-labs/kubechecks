@@ -115,32 +115,35 @@ func pointGitToPR(g *argov1alpha1.GitGenerator, prRepoURL, prHeadSHA string) boo
 	return true
 }
 
-// GetGenerators returns the generators that will be used to generate applications for the ApplicationSet
+// getGenerators returns the generators that will be used to generate applications for the ApplicationSet.
 //
-// supports List, Clusters, and Git generators (plus Matrix/Merge composition of those)
+// It supports the List, Clusters and Git generators, and Matrix and Merge
+// composing them. Every other generator type is registered as a stub that
+// returns an UnsupportedGeneratorError, as are Matrix and Merge nested more
+// than one level deep, which Argo CD does not allow either.
 func getGenerators(c client.Client, namespace string, repos services.Repos) map[string]argogenerator.Generator {
 
-	terminalGenerators := map[string]argogenerator.Generator{
+	terminalGenerators := withUnsupportedGenerators(map[string]argogenerator.Generator{
 		"List":     argogenerator.NewListGenerator(),
 		"Clusters": argogenerator.NewClusterGenerator(c, namespace),
 		"Git":      argogenerator.NewGitGenerator(repos, namespace),
-	}
+	})
 
-	nestedGenerators := map[string]argogenerator.Generator{
+	nestedGenerators := withUnsupportedGenerators(map[string]argogenerator.Generator{
 		"List":     terminalGenerators["List"],
 		"Clusters": terminalGenerators["Clusters"],
 		"Git":      terminalGenerators["Git"],
 		"Matrix":   argogenerator.NewMatrixGenerator(terminalGenerators),
 		"Merge":    argogenerator.NewMergeGenerator(terminalGenerators),
-	}
+	})
 
-	topLevelGenerators := map[string]argogenerator.Generator{
+	topLevelGenerators := withUnsupportedGenerators(map[string]argogenerator.Generator{
 		"List":     terminalGenerators["List"],
 		"Clusters": terminalGenerators["Clusters"],
 		"Git":      terminalGenerators["Git"],
 		"Matrix":   argogenerator.NewMatrixGenerator(nestedGenerators),
 		"Merge":    argogenerator.NewMergeGenerator(nestedGenerators),
-	}
+	})
 	return topLevelGenerators
 }
 
