@@ -171,12 +171,13 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 		ce.logger.Error().Caller().Err(err).Msg("could not get list of affected apps and appsets")
 	}
 	for _, appSet := range ce.affectedItems.ApplicationSets {
-		apps, err := ce.generator.GenerateApplicationSetApps(ctx, appSet, &ce.ctr, generator.PRContext{
+		apps, err := ce.generateAppSetApps(ctx, appSet, generator.PRContext{
 			RepoURL: ce.pullRequest.CloneURL,
 			HeadSHA: ce.pullRequest.SHA,
 		})
 		if err != nil {
-			ce.logger.Error().Caller().Err(err).Msg("could not generate apps from appSet")
+			ce.logger.Error().Caller().Err(err).Str("appset", appSet.Name).Msg("could not generate apps from appSet")
+			ce.appSetSpecFindings = append(ce.appSetSpecFindings, appSetErrorFinding(appSet, err))
 			continue
 		}
 
@@ -196,7 +197,7 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 		// PR and surface "added/removed/modified by AppSet" findings. PRs
 		// that add a values file for a new Application show up here even
 		// when the underlying helm-render diff is identical.
-		baseApps, baseErr := ce.generator.GenerateApplicationSetApps(ctx, appSet, &ce.ctr, generator.PRContext{})
+		baseApps, baseErr := ce.generateAppSetApps(ctx, appSet, generator.PRContext{})
 		if baseErr != nil {
 			ce.logger.Warn().Caller().Err(baseErr).Str("appset", appSet.Name).
 				Msg("could not generate base apps from appSet; spec diff will be skipped")
@@ -256,6 +257,61 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 	}
 
 	return err
+}
+
+// appSetPanicError is a panic recovered while generating an ApplicationSet's
+// applications.
+type appSetPanicError struct {
+	value any
+	stack []byte
+}
+
+func (e appSetPanicError) Error() string {
+	return fmt.Sprintf("panic: %v", e.value)
+}
+
+// generateAppSetApps runs the generator for one ApplicationSet. Generation is
+// delegated to Argo CD's library, so a panic in it becomes an error for that
+// ApplicationSet rather than ending the whole check.
+func (ce *CheckEvent) generateAppSetApps(ctx context.Context, appSet v1alpha1.ApplicationSet, pr generator.PRContext) (apps []v1alpha1.Application, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			stack := debug.Stack()
+			ce.logger.Error().Caller().Any("error", r).Str("appset", appSet.Name).
+				Str("stack", string(stack)).Msg("panic while generating apps from appSet")
+			apps, err = nil, appSetPanicError{value: r, stack: stack}
+		}
+	}()
+
+	return ce.generator.GenerateApplicationSetApps(ctx, appSet, &ce.ctr, pr)
+}
+
+// appSetErrorFinding reports an ApplicationSet whose applications could not be
+// generated in its own section of the PR comment. An unsupported generator is
+// a warning: it is a limit of kubechecks, not a problem with the PR.
+func appSetErrorFinding(appSet v1alpha1.ApplicationSet, err error) appSetSpecFinding {
+	section := appSet.Name
+	if appSet.Namespace != "" {
+		section = appSet.Namespace + "/" + section
+	}
+	f := appSetSpecFinding{
+		AppName:    section + " (ApplicationSet)",
+		AppSetName: appSet.Name,
+		Action:     "could not generate applications from",
+		Body:       fmt.Sprintf("```\n%s\n```", err),
+		State:      pkg.StateError,
+	}
+
+	if panicErr, ok := errors.AsType[appSetPanicError](err); ok {
+		f.Action = "panicked generating applications from"
+		f.Body = panicDetails("generating applications from this ApplicationSet", panicErr.value, panicErr.stack)
+		f.State = pkg.StatePanic
+	} else if unsupported, ok := errors.AsType[generator.UnsupportedGeneratorError](err); ok {
+		f.Action = fmt.Sprintf("unsupported %s generator in", unsupported.Generator)
+		f.Body = fmt.Sprintf("kubechecks cannot evaluate the %s generator, so the applications this ApplicationSet generates were not checked.", unsupported.Generator)
+		f.State = pkg.StateWarning
+	}
+	return f
 }
 
 func canonicalize(cloneURL string) (pkg.RepoURL, error) {
@@ -541,6 +597,10 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	if len(ce.affectedItems.Applications) <= 0 && len(ce.affectedItems.ApplicationSets) <= 0 {
 		ce.logger.Info().Msg("No affected apps or appsets, skipping")
+		if ce.silentAboutNoChanges() {
+			ce.logger.Info().Msg("announce-no-changes is off, not commenting")
+			return nil
+		}
 		note, err := ce.ctr.VcsClient.PostMessage(ctx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s Report\nNo changes", ce.ctr.Config.Identifier))
 		if err != nil {
 			return fmt.Errorf("failed to post changes: %w", err)
@@ -629,7 +689,7 @@ const (
 // headReadInterval is the pause before reading a different head again.
 var headReadInterval = time.Second
 
-// retirePlaceholders replaces this check's "running" comments once the PR has
+// retirePlaceholders replaces, or deletes, this check's "running" comments once the PR has
 // moved on. The newer check hides comments that exist when it starts, which
 // may be before these were posted, so they are not left saying the check is
 // running. Like a check the queue supersedes, it sets no status: the old
@@ -642,6 +702,14 @@ func (ce *CheckEvent) retirePlaceholders(ctx context.Context) {
 	for _, note := range []*msg.Message{ce.vcsNote, ce.aiNote} {
 		if note == nil {
 			continue
+		}
+		// with announce-no-changes off the comments just go, unless that fails
+		if ce.silentAboutNoChanges() {
+			err := ce.ctr.VcsClient.DeleteMessage(ctx, ce.pullRequest, note.NoteID)
+			if err == nil {
+				continue
+			}
+			ce.logger.Warn().Err(err).Msg("failed to delete the comment of a superseded check, updating it instead")
 		}
 		if err := ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, note.NoteID, []string{message}); err != nil {
 			ce.logger.Warn().Err(err).Msg("failed to update the comment of a superseded check")
@@ -703,23 +771,21 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 		cancelStatus()
 	}
 
-	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{
-		Start:         start,
-		CommitSHA:     ce.pullRequest.SHA,
-		LabelFilter:   ce.ctr.Config.LabelFilter,
-		ShowDebugInfo: ce.ctr.Config.ShowDebugInfo,
-		Identifier:    ce.ctr.Config.Identifier,
-		AppsChecked:   len(ce.addedAppsSet),
-		TotalChecked:  int(ce.appsSent),
-		MaxLength:     ce.ctr.VcsClient.MaxCommentLength(),
-		MaxComments:   ce.ctr.Config.MaxCommentsPerCheck,
-		Note:          note,
-	})
-
 	// returned once the commit status is set, the checks did run
-	postErr := ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
+	postErr := ce.postReport(ctx, reportCtx, start, note)
 
-	if ce.aiNote != nil {
+	aiNoteDeleted := false
+	if ce.aiNote != nil && !timedOut && ce.silentAboutNoChanges() && !ce.hasAIReviewResults() {
+		// an empty AI review has nothing to say either, its placeholder goes the same way
+		ce.logger.Info().Msg("no AI review results and announce-no-changes is off, deleting the AI review comment")
+		if err := ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.aiNote.NoteID); err != nil {
+			// a placeholder left behind would say the review is still running
+			ce.logger.Warn().Caller().Err(err).Msg("failed to delete AI review comment, updating it instead")
+		} else {
+			aiNoteDeleted = true
+		}
+	}
+	if ce.aiNote != nil && !aiNoteDeleted {
 		if note != "" {
 			aiComment += "\n\n" + note
 		}
@@ -751,6 +817,52 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 		return fmt.Errorf("check timed out: %w", ctx.Err())
 	}
 	return nil
+}
+
+// silentAboutNoChanges reports whether announce-no-changes is off, so a run
+// with nothing to report leaves no comment behind.
+func (ce *CheckEvent) silentAboutNoChanges() bool {
+	return !ce.ctr.Config.AnnounceNoChanges
+}
+
+func (ce *CheckEvent) hasAIReviewResults() bool {
+	ce.aiReviewResultsLock.Lock()
+	defer ce.aiReviewResultsLock.Unlock()
+	return len(ce.aiReviewResults) > 0
+}
+
+// postReport writes the results into the check's comment. With
+// announce-no-changes off and nothing to report it deletes the placeholder
+// instead, unless the check timed out: then the note is the news.
+func (ce *CheckEvent) postReport(ctx, reportCtx context.Context, start time.Time, note string) error {
+	// A failing check keeps the comment even when no app renders a section,
+	// so a failed status always links to something.
+	if note == "" && ce.silentAboutNoChanges() && !ce.vcsNote.HasChanges() && ce.vcsNote.WorstState() <= pkg.StateSuccess {
+		ce.logger.Info().Msg("nothing to report and announce-no-changes is off, deleting the report comment")
+		err := ce.ctr.VcsClient.DeleteMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID)
+		if err == nil {
+			// the status must not link to a comment that is gone
+			ce.pullRequest.ReportURL = ""
+			return nil
+		}
+		// a placeholder left behind would say the check is still running
+		ce.logger.Warn().Err(err).Msg("could not delete the report comment, posting the report instead")
+	}
+
+	chunks := ce.vcsNote.BuildComment(ctx, msg.CommentOptions{
+		Start:         start,
+		CommitSHA:     ce.pullRequest.SHA,
+		LabelFilter:   ce.ctr.Config.LabelFilter,
+		ShowDebugInfo: ce.ctr.Config.ShowDebugInfo,
+		Identifier:    ce.ctr.Config.Identifier,
+		AppsChecked:   len(ce.addedAppsSet),
+		TotalChecked:  int(ce.appsSent),
+		MaxLength:     ce.ctr.VcsClient.MaxCommentLength(),
+		MaxComments:   ce.ctr.Config.MaxCommentsPerCheck,
+		Note:          note,
+	})
+
+	return ce.ctr.VcsClient.UpdateMessage(reportCtx, ce.pullRequest, ce.vcsNote.NoteID, chunks)
 }
 
 // reportContext is what publish posts on. It outlives the check's deadline:

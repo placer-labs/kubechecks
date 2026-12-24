@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	vcsmocks "github.com/zapier/kubechecks/mocks/vcs/mocks"
+	"github.com/zapier/kubechecks/pkg/config"
 	"github.com/zapier/kubechecks/pkg/container"
 	"github.com/zapier/kubechecks/pkg/msg"
 	"github.com/zapier/kubechecks/pkg/vcs"
@@ -70,7 +71,7 @@ func TestPublishSkipsResultsOfSupersededCheck(t *testing.T) {
 	ce := &CheckEvent{
 		logger:      zerolog.Nop(),
 		pullRequest: vcs.PullRequest{SHA: "abc"},
-		ctr:         container.Container{VcsClient: client},
+		ctr:         container.Container{VcsClient: client, Config: config.ServerConfig{AnnounceNoChanges: true}},
 		vcsNote:     msg.NewMessage("repo", 1, 42, client),
 		aiNote:      &msg.Message{NoteID: 43},
 	}
@@ -79,4 +80,21 @@ func TestPublishSkipsResultsOfSupersededCheck(t *testing.T) {
 	assert.True(t, ce.superseded)
 	assert.InDelta(t, before+1, testutil.ToFloat64(checksSupersededAtPublish), 0, "counted")
 	require.NoError(t, ce.settle(context.Background(), nil), "settle sets no status either")
+}
+
+// With announce-no-changes off, a superseded check's comments are deleted;
+// one that can't be is updated instead.
+func TestSupersededCheckDeletesCommentsWhenQuiet(t *testing.T) {
+	client := vcsmocks.NewMockClient(t)
+	client.On("DeleteMessage", mock.Anything, mock.Anything, 42).Return(nil).Once()
+	client.On("DeleteMessage", mock.Anything, mock.Anything, 43).Return(errors.New("bad gateway")).Once()
+	client.On("UpdateMessage", mock.Anything, mock.Anything, 43, mock.Anything).Return(nil).Once()
+	ce := &CheckEvent{
+		logger:      zerolog.Nop(),
+		pullRequest: vcs.PullRequest{SHA: "abc"},
+		ctr:         container.Container{VcsClient: client},
+		vcsNote:     msg.NewMessage("repo", 1, 42, client),
+		aiNote:      &msg.Message{NoteID: 43},
+	}
+	ce.retirePlaceholders(context.Background())
 }
