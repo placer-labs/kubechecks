@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -44,7 +43,7 @@ func TestGenerateApplications_UnsupportedGenerators(t *testing.T) {
 	} {
 		t.Run(name+" generator is reported as unsupported", func(t *testing.T) {
 			appset := argov1alpha1.ApplicationSet{
-				ObjectMeta: metav1.ObjectMeta{Name: "unsupported"},
+				Name: "unsupported",
 				Spec: argov1alpha1.ApplicationSetSpec{
 					GoTemplate: true,
 					Generators: []argov1alpha1.ApplicationSetGenerator{gen},

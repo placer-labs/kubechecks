@@ -16,8 +16,7 @@ import (
 var generatorNames = func() []string {
 	var names []string
 	t := reflect.TypeFor[argov1alpha1.ApplicationSetGenerator]()
-	for i := range t.NumField() {
-		field := t.Field(i)
+	for field := range t.Fields() {
 		// Selector post-filters the generated params; it is not a generator (argo's selectorKey).
 		if !field.IsExported() || field.Name == "Selector" {
 			continue
