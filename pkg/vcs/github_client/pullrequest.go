@@ -9,6 +9,7 @@ import (
 
 type PullRequestsServices interface {
 	List(ctx context.Context, owner string, repo string, opts *github.PullRequestListOptions) ([]*github.PullRequest, *github.Response, error)
+	ListIter(ctx context.Context, owner string, repo string, opts *github.PullRequestListOptions) iter.Seq2[*github.PullRequest, error]
 	ListFilesIter(ctx context.Context, owner string, repo string, number int, opts *github.ListOptions) iter.Seq2[*github.CommitFile, error]
 	ListCommentsIter(ctx context.Context, owner string, repo string, number int, opts *github.PullRequestListCommentsOptions) iter.Seq2[*github.PullRequestComment, error]
 	GetRaw(ctx context.Context, owner string, repo string, number int, opts github.RawOptions) (string, *github.Response, error)

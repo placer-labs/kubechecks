@@ -717,6 +717,140 @@ func (_c *MockClient_GitCredentials_Call) RunAndReturn(run func(ctx context.Cont
 	return _c
 }
 
+// HasCommitStatus provides a mock function for the type MockClient
+func (_mock *MockClient) HasCommitStatus(ctx context.Context, pr vcs.PullRequest) (bool, error) {
+	ret := _mock.Called(ctx, pr)
+
+	if len(ret) == 0 {
+		panic("no return value specified for HasCommitStatus")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) (bool, error)); ok {
+		return returnFunc(ctx, pr)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, vcs.PullRequest) bool); ok {
+		r0 = returnFunc(ctx, pr)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, vcs.PullRequest) error); ok {
+		r1 = returnFunc(ctx, pr)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_HasCommitStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'HasCommitStatus'
+type MockClient_HasCommitStatus_Call struct {
+	*mock.Call
+}
+
+// HasCommitStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - pr vcs.PullRequest
+func (_e *MockClient_Expecter) HasCommitStatus(ctx any, pr any) *MockClient_HasCommitStatus_Call {
+	return &MockClient_HasCommitStatus_Call{Call: _e.mock.On("HasCommitStatus", ctx, pr)}
+}
+
+func (_c *MockClient_HasCommitStatus_Call) Run(run func(ctx context.Context, pr vcs.PullRequest)) *MockClient_HasCommitStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 vcs.PullRequest
+		if args[1] != nil {
+			arg1 = args[1].(vcs.PullRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_HasCommitStatus_Call) Return(b bool, err error) *MockClient_HasCommitStatus_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockClient_HasCommitStatus_Call) RunAndReturn(run func(ctx context.Context, pr vcs.PullRequest) (bool, error)) *MockClient_HasCommitStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListOpenPullRequests provides a mock function for the type MockClient
+func (_mock *MockClient) ListOpenPullRequests(ctx context.Context, repo string) ([]vcs.PullRequest, error) {
+	ret := _mock.Called(ctx, repo)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListOpenPullRequests")
+	}
+
+	var r0 []vcs.PullRequest
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]vcs.PullRequest, error)); ok {
+		return returnFunc(ctx, repo)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []vcs.PullRequest); ok {
+		r0 = returnFunc(ctx, repo)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]vcs.PullRequest)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, repo)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListOpenPullRequests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListOpenPullRequests'
+type MockClient_ListOpenPullRequests_Call struct {
+	*mock.Call
+}
+
+// ListOpenPullRequests is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+func (_e *MockClient_Expecter) ListOpenPullRequests(ctx any, repo any) *MockClient_ListOpenPullRequests_Call {
+	return &MockClient_ListOpenPullRequests_Call{Call: _e.mock.On("ListOpenPullRequests", ctx, repo)}
+}
+
+func (_c *MockClient_ListOpenPullRequests_Call) Run(run func(ctx context.Context, repo string)) *MockClient_ListOpenPullRequests_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListOpenPullRequests_Call) Return(pullRequests []vcs.PullRequest, err error) *MockClient_ListOpenPullRequests_Call {
+	_c.Call.Return(pullRequests, err)
+	return _c
+}
+
+func (_c *MockClient_ListOpenPullRequests_Call) RunAndReturn(run func(ctx context.Context, repo string) ([]vcs.PullRequest, error)) *MockClient_ListOpenPullRequests_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // LoadHook provides a mock function for the type MockClient
 func (_mock *MockClient) LoadHook(ctx context.Context, repoAndId string) (vcs.PullRequest, error) {
 	ret := _mock.Called(ctx, repoAndId)

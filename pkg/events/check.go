@@ -679,6 +679,44 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 // report, so the pod may exit while it runs.
 const timeoutReportTimeout = 6 * time.Second
 
+// headReadTimeout bounds reading the PR head before publishing, and updating
+// the comments of a check the PR has moved past.
+const (
+	headReadTimeout = 2 * time.Second
+	headReads       = 2
+)
+
+// headReadInterval is the pause before reading a different head again.
+var headReadInterval = time.Second
+
+// retirePlaceholders replaces, or deletes, this check's "running" comments once the PR has
+// moved on. The newer check hides comments that exist when it starts, which
+// may be before these were posted, so they are not left saying the check is
+// running. Like a check the queue supersedes, it sets no status: the old
+// commit's status no longer matters.
+func (ce *CheckEvent) retirePlaceholders(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), headReadTimeout)
+	defer cancel()
+	message := vcs.WithReportMarker(ce.ctr.Config.Identifier, fmt.Sprintf(
+		"This check of commit %s was not finished: the pull request has a newer commit, which is checked separately.", ce.pullRequest.SHA))
+	for _, note := range []*msg.Message{ce.vcsNote, ce.aiNote} {
+		if note == nil {
+			continue
+		}
+		// with announce-no-changes off the comments just go, unless that fails
+		if ce.silentAboutNoChanges() {
+			err := ce.ctr.VcsClient.DeleteMessage(ctx, ce.pullRequest, note.NoteID)
+			if err == nil {
+				continue
+			}
+			ce.logger.Warn().Err(err).Msg("failed to delete the comment of a superseded check, updating it instead")
+		}
+		if err := ce.ctr.VcsClient.UpdateMessage(ctx, ce.pullRequest, note.NoteID, []string{message}); err != nil {
+			ce.logger.Warn().Err(err).Msg("failed to update the comment of a superseded check")
+		}
+	}
+}
+
 // publish writes the results into the check's comment and the AI review
 // comment, and sets the commit status. If the check timed out, it still
 // posts what finished, with a note, and the status is at least an error: a
@@ -691,6 +729,15 @@ func (ce *CheckEvent) publish(ctx context.Context, start time.Time) error {
 	if stoppedByQueue(ctx) {
 		// A newer commit or shutdown: settle reports it, this check posts nothing.
 		return fmt.Errorf("check stopped before publishing: %w", context.Cause(ctx))
+	}
+	// The queue cancels a check only for commits this replica saw: ask the
+	// VCS again, since a push may have reached another one meanwhile. A check
+	// that timed out skips this: its report has to fit in timeoutReportTimeout.
+	if !timedOut {
+		if ce.isSuperseded(context.WithoutCancel(ctx)) {
+			ce.retirePlaceholders(ctx)
+			return nil
+		}
 	}
 
 	var (
@@ -892,13 +939,17 @@ func (ce *CheckEvent) queueApp(app v1alpha1.Application) {
 // isSuperseded reports whether the PR has moved past the commit this check is
 // for. Posting then would hide the newer check's comment behind a stale one.
 func (ce *CheckEvent) isSuperseded(ctx context.Context) bool {
-	headSHA, err := ce.ctr.VcsClient.GetPullRequestHeadSHA(ctx, ce.pullRequest)
-	if err != nil {
-		ce.logger.Warn().Err(err).Msg("could not read the PR head, posting results anyway")
-		return false
-	}
-	if headSHA == "" || headSHA == ce.pullRequest.SHA {
-		return false
+	// A read can lag a push, so a different head is read again before the
+	// results are dropped: the check's own commit may be the head after all.
+	var headSHA string
+	for i := range headReads {
+		if i > 0 {
+			time.Sleep(headReadInterval)
+		}
+		headSHA = ce.readHead(ctx)
+		if headSHA == "" || headSHA == ce.pullRequest.SHA {
+			return false
+		}
 	}
 	ce.logger.Info().
 		Str("check_sha", ce.pullRequest.SHA).
@@ -906,6 +957,18 @@ func (ce *CheckEvent) isSuperseded(ctx context.Context) bool {
 		Msg("PR has a newer commit, skipping this check's results")
 	ce.superseded = true
 	return true
+}
+
+// readHead returns the PR head, or "" when it can't be read.
+func (ce *CheckEvent) readHead(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, headReadTimeout)
+	defer cancel()
+	headSHA, err := ce.ctr.VcsClient.GetPullRequestHeadSHA(ctx, ce.pullRequest)
+	if err != nil {
+		ce.logger.Warn().Err(err).Msg("could not read the PR head, posting results anyway")
+		return ""
+	}
+	return headSHA
 }
 
 // CommitStatus sets the commit status on the MR

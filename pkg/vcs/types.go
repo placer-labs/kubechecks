@@ -33,6 +33,13 @@ type Client interface {
 	GetPullRequestHeadSHA(ctx context.Context, pr PullRequest) (string, error)
 	// CommitStatus sets a status for a specific commit on the remote VCS
 	CommitStatus(context.Context, PullRequest, pkg.CommitState) error
+	// HasCommitStatus reports whether this instance set a status, of any
+	// state, on the PR/MR's head commit
+	HasCommitStatus(ctx context.Context, pr PullRequest) (bool, error)
+	// ListOpenPullRequests returns the open PRs/MRs of a repository, given as
+	// a clone URL or its path ("owner/repo"), as webhooks would describe them.
+	// PRs/MRs from forks are left out unless they are allowed.
+	ListOpenPullRequests(ctx context.Context, repo string) ([]PullRequest, error)
 	// GetHookByUrl gets a webhook by url
 	GetHookByUrl(ctx context.Context, repoName, webhookUrl string) (*WebHookConfig, error)
 	// CreateHook creates a webhook that points at kubechecks

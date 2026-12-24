@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/cgi"
 	"os/exec"
@@ -31,12 +32,13 @@ type Call struct {
 
 // Status is a commit status kubechecks set.
 type Status struct {
-	Seq         int    `json:"seq"`
-	SHA         string `json:"sha"`
-	State       string `json:"state"`
-	Description string `json:"description"`
-	Context     string `json:"context"`
-	TargetURL   string `json:"target_url"`
+	Seq         int       `json:"seq"`
+	Time        time.Time `json:"time"`
+	SHA         string    `json:"sha"`
+	State       string    `json:"state"`
+	Description string    `json:"description"`
+	Context     string    `json:"context"`
+	TargetURL   string    `json:"target_url"`
 }
 
 // Comment is an issue comment, with every body it has had.
@@ -125,6 +127,7 @@ func (s *server) handler() http.Handler {
 	repo := "/api/v3/repos/{owner}/{repo}"
 	api.HandleFunc("GET /api/v3/user", s.getUser)
 	api.HandleFunc("GET "+repo, s.getRepo)
+	api.HandleFunc("GET "+repo+"/pulls", s.listPulls)
 	api.HandleFunc("GET "+repo+"/pulls/{n}", s.getPull)
 	api.HandleFunc("GET "+repo+"/pulls/{n}/files", s.getPullFiles)
 	api.HandleFunc("GET "+repo+"/pulls/{n}/comments", s.emptyList)
@@ -135,6 +138,7 @@ func (s *server) handler() http.Handler {
 	api.HandleFunc("PATCH "+repo+"/issues/comments/{id}", s.updateComment)
 	api.HandleFunc("DELETE "+repo+"/issues/comments/{id}", s.deleteComment)
 	api.HandleFunc("POST "+repo+"/statuses/{sha}", s.createStatus)
+	api.HandleFunc("GET "+repo+"/commits/{sha}/statuses", s.listStatuses)
 	api.HandleFunc("GET "+repo+"/hooks", s.emptyList)
 	api.HandleFunc("POST "+repo+"/hooks", s.created)
 	// GitHub Enterprise Server serves GraphQL at /api/graphql. Anything posted
@@ -283,6 +287,24 @@ func (s *server) getPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.pullJSON(pr))
+}
+
+// listPulls lists every pull request, all open, on one page.
+func (s *server) listPulls(w http.ResponseWriter, r *http.Request) {
+	if !s.ownRepo(r) {
+		notFound(w)
+		return
+	}
+	s.mu.Lock()
+	numbers := slices.Sorted(maps.Keys(s.prs))
+	pulls := make([]map[string]any, 0, len(numbers))
+	if page := r.URL.Query().Get("page"); page == "" || page == "1" {
+		for _, n := range numbers {
+			pulls = append(pulls, s.pullJSON(s.prs[n]))
+		}
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, pulls)
 }
 
 func (s *server) getPullFiles(w http.ResponseWriter, r *http.Request) {
@@ -496,10 +518,31 @@ func (s *server) createStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	st := Status{Seq: s.next(), SHA: r.PathValue("sha"), State: req.State, Description: req.Description, Context: req.Context, TargetURL: req.TargetURL}
+	st := Status{Seq: s.next(), Time: time.Now(), SHA: r.PathValue("sha"), State: req.State, Description: req.Description, Context: req.Context, TargetURL: req.TargetURL}
 	s.statuses = append(s.statuses, st)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{"id": st.Seq, "state": st.State, "context": st.Context})
+}
+
+// listStatuses lists a commit's statuses newest first, on one page, as
+// GitHub does.
+func (s *server) listStatuses(w http.ResponseWriter, r *http.Request) {
+	if !s.ownRepo(r) {
+		notFound(w)
+		return
+	}
+	statuses := []map[string]any{}
+	s.mu.Lock()
+	if page := r.URL.Query().Get("page"); page == "" || page == "1" {
+		for _, st := range slices.Backward(s.statuses) {
+			if st.SHA == r.PathValue("sha") {
+				statuses = append(statuses, map[string]any{"id": st.Seq, "state": st.State, "context": st.Context,
+					"description": st.Description, "updated_at": st.Time.UTC().Format(time.RFC3339)})
+			}
+		}
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, statuses)
 }
 
 // graphql answers the two operations kubechecks sends when it hides its old

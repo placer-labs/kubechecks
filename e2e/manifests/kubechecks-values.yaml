@@ -29,6 +29,7 @@ configMap:
     KUBECHECKS_ARGOCD_API_NAMESPACE: argocd
     KUBECHECKS_ARGOCD_REPOSITORY_ENDPOINT: argocd-repo-server.argocd.svc.cluster.local:8081
     KUBECHECKS_MONITOR_ALL_APPLICATIONS: "true"
+    KUBECHECKS_CATCHUP_REPOS: e2e/fixtures
     KUBECHECKS_TIDY_OUTDATED_COMMENTS_MODE: hide
     # Keep the suite hermetic: kubeconform's default schemas and kubepug's
     # data are fetched from the internet. Conftest runs a mounted policy.

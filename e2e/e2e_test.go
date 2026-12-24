@@ -229,46 +229,6 @@ func TestOutdatedReportHidden(t *testing.T) {
 	}
 }
 
-// Deleting the kubechecks pod while it checks a pull request must not leave
-// the commit status pending: on SIGTERM the in-flight check is cancelled and
-// reports a final status before the pod goes.
-//
-// Runs last: it replaces the kubechecks pod.
-func TestShutdownMidCheckSettlesStatus(t *testing.T) {
-	e := loadEnv(t)
-	pr := e.openPR(t, prSpec{
-		Number: prNumber(9),
-		Files:  map[string]string{"apps/plain/configmap.yaml": plainConfigMap("orange", "")},
-		// Holds the archive download, so the check is in flight when the
-		// pod is deleted. Longer than the pod's termination grace period.
-		ArchiveDelay: "5m",
-	})
-	since := e.state(t).seq()
-	e.trigger(t, "pull_request", pullRequestEvent(pr, "opened"))
-
-	// Wait until the check is running, not just queued.
-	deadline := time.Now().Add(time.Minute)
-	for !hasStatusDescribed(e.state(t), pr.headSHA(), since, "pending", "Running") {
-		if time.Now().After(deadline) {
-			t.Fatal("the check never set a pending status")
-		}
-		time.Sleep(time.Second)
-	}
-
-	pod := e.kubectl(t.Context(), t, "-n", "kubechecks", "get", "pod", "-l", "app.kubernetes.io/name=kubechecks",
-		"--field-selector=status.phase=Running", "-o", "jsonpath={.items[0].metadata.name}")
-	t.Logf("deleting %s mid-check", pod)
-	start := time.Now()
-	e.kubectl(t.Context(), t, "-n", "kubechecks", "delete", "pod", pod, "--wait=false")
-	t.Cleanup(func() { e.waitReady(t, 3*time.Minute) })
-
-	r := e.waitForCheck(t, pr, since)
-	t.Logf("final status %q %s after the delete", r.State, time.Since(start).Round(time.Second))
-	if r.State == "success" {
-		t.Errorf("commit status %q for a check that never finished", r.State)
-	}
-}
-
 // hasStatusDescribed is hasStatus for a status with the given description,
 // such as "Queued" or "Running", which GitHub both shows as pending.
 func hasStatusDescribed(s fakeState, sha string, since int, state, description string) bool {
@@ -331,4 +291,56 @@ spec:
 
 	r := e.waitForCheck(t, pr, since)
 	requireContains(t, "report", r.Comment, name, "e2e-plain")
+}
+
+// Deleting the kubechecks pod while it checks a pull request must not leave
+// the commit status pending: on SIGTERM the in-flight check is cancelled and
+// reports a final status before the pod goes. A pull request whose webhook
+// never arrived is checked when the new pod starts (KUBECHECKS_CATCHUP_REPOS).
+//
+// Runs last: it replaces the kubechecks pod.
+func TestShutdownMidCheckSettlesStatus(t *testing.T) {
+	e := loadEnv(t)
+	// Numbered before the interrupted one, so the catch-up checks it first.
+	missed := e.openPR(t, prSpec{
+		Number: prNumber(7),
+		Files:  map[string]string{"apps/plain/configmap.yaml": plainConfigMap("missed", "")},
+	})
+	pr := e.openPR(t, prSpec{
+		Number: prNumber(9),
+		Files:  map[string]string{"apps/plain/configmap.yaml": plainConfigMap("orange", "")},
+		// Holds the archive download, so the check is in flight when the
+		// pod is deleted. Longer than the pod's termination grace period.
+		ArchiveDelay: "5m",
+	})
+	since := e.state(t).seq()
+	e.trigger(t, "pull_request", pullRequestEvent(pr, "opened"))
+
+	// Wait until the check is running, not just queued.
+	deadline := time.Now().Add(time.Minute)
+	for !hasStatusDescribed(e.state(t), pr.headSHA(), since, "pending", "Running") {
+		if time.Now().After(deadline) {
+			t.Fatal("the check never set a pending status")
+		}
+		time.Sleep(time.Second)
+	}
+
+	pod := e.kubectl(t.Context(), t, "-n", "kubechecks", "get", "pod", "-l", "app.kubernetes.io/name=kubechecks",
+		"--field-selector=status.phase=Running", "-o", "jsonpath={.items[0].metadata.name}")
+	t.Logf("deleting %s mid-check", pod)
+	start := time.Now()
+	e.kubectl(t.Context(), t, "-n", "kubechecks", "delete", "pod", pod, "--wait=false")
+	t.Cleanup(func() { e.waitReady(t, 3*time.Minute) })
+
+	r := e.waitForCheck(t, pr, since)
+	t.Logf("final status %q %s after the delete", r.State, time.Since(start).Round(time.Second))
+	if r.State == "success" {
+		t.Errorf("commit status %q for a check that never finished", r.State)
+	}
+
+	r = e.waitForCheck(t, missed, since)
+	if r.State != "success" {
+		t.Errorf("missed pull request: commit status %q, want success", r.State)
+	}
+	requireContains(t, "missed pull request report", r.Comment, "e2e-plain", "+  color: missed")
 }

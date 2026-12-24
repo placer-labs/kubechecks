@@ -131,6 +131,7 @@ func configureBackOff() *backoff.ExponentialBackOff {
 
 type CommitsServices interface {
 	SetCommitStatus(pid any, sha string, opt *gitlab.SetCommitStatusOptions, options ...gitlab.RequestOptionFunc) (*gitlab.CommitStatus, *gitlab.Response, error)
+	GetCommitStatuses(pid any, sha string, opt *gitlab.GetCommitStatusesOptions, options ...gitlab.RequestOptionFunc) ([]*gitlab.CommitStatus, *gitlab.Response, error)
 }
 
 type CommitsService struct {

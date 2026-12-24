@@ -8,9 +8,10 @@ const FilterLabelPrefix = "kubechecks:"
 type Trigger int
 
 const (
-	TriggerOther  Trigger = iota // a push, a base change or a replan comment
-	TriggerOpened                // the PR/MR was opened or reopened
-	TriggerLabel                 // the label filter's label was added
+	TriggerOther   Trigger = iota // a push, a base change or a replan comment
+	TriggerOpened                 // the PR/MR was opened or reopened
+	TriggerLabel                  // the label filter's label was added
+	TriggerCatchUp                // the startup catch-up found no result for the commit
 )
 
 // IsFilterLabel reports whether label is the one that opts a PR/MR in to an
