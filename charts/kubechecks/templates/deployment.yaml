@@ -87,10 +87,15 @@ spec:
               value: "true"
             {{- end }}
             {{- if include "kubechecks.leaderElection" . }}
+            {{- /* values the user sets are left to theirs, not listed twice */}}
+            {{- if not (include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION")) }}
             - name: KUBECHECKS_LEADER_ELECTION
               value: "true"
+            {{- end }}
+            {{- if not (include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION_LEASE_NAME")) }}
             - name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
               value: {{ include "kubechecks.fullname" . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.deployment.tmpVolume.enabled }}
             - name: XDG_CACHE_HOME

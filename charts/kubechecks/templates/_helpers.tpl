@@ -106,21 +106,34 @@ deployment.env, or "" when it is unset. Call with (list $ "NAME").
 {{- end }}
 
 {{/*
-"true" when leader election is on: as set in leaderElection.enabled, or, when
-that is unset, with more than one replica and a startup task that must run
-once (the catch-up or webhook registration). With leaderElection.enabled
-unset, a KUBECHECKS_LEADER_ELECTION the user sets decides.
+"true" when a user value is one the app parses as true (strconv.ParseBool).
+*/}}
+{{- define "kubechecks.truthy" -}}
+{{- if has (lower (toString .)) (list "1" "t" "true") }}true{{ end -}}
+{{- end }}
+
+{{/*
+"true" when the chart sets up leader election: as set in leaderElection.enabled
+or, when that is unset, with more than one replica and a startup task that
+must run once (the catch-up or webhook registration). It stays off when unset
+if the user sets KUBECHECKS_LEADER_ELECTION, who then manages it, or when the
+pod can't use its service account token to reach the API.
 */}}
 {{- define "kubechecks.leaderElection" -}}
 {{- $set := .Values.leaderElection.enabled -}}
-{{- $userSet := include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION") | lower -}}
 {{- if kindIs "bool" $set -}}
 {{- if $set }}true{{ end -}}
-{{- else if $userSet -}}
-{{- if eq $userSet "true" }}true{{ end -}}
-{{- else if include "kubechecks.multiReplica" . -}}
+{{- else if and (not (include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION"))) (include "kubechecks.multiReplica" .) .Values.serviceAccount.enabled .Values.serviceAccount.automountServiceAccountToken -}}
 {{- $catchup := include "kubechecks.userEnv" (list . "KUBECHECKS_CATCHUP_REPOS") | trim -}}
-{{- $webhooks := include "kubechecks.userEnv" (list . "KUBECHECKS_ENSURE_WEBHOOKS") | lower -}}
-{{- if or $catchup (eq $webhooks "true") }}true{{ end -}}
+{{- $webhooks := include "kubechecks.truthy" (include "kubechecks.userEnv" (list . "KUBECHECKS_ENSURE_WEBHOOKS")) -}}
+{{- if or $catchup $webhooks }}true{{ end -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+The Lease leader election uses: the user's KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+or the release's full name.
+*/}}
+{{- define "kubechecks.leaseName" -}}
+{{- include "kubechecks.userEnv" (list . "KUBECHECKS_LEADER_ELECTION_LEASE_NAME") | default (include "kubechecks.fullname" .) -}}
 {{- end }}

@@ -75,10 +75,20 @@ tests:
       autoscaling.create: true
       deployment.env:
         - name: KUBECHECKS_ENSURE_WEBHOOKS
-          value: "true"
+          value: "1"
     asserts:
       - hasDocuments:
           count: 2
+
+  - it: leaves leader election off without a service account token
+    template: templates/leader-election-rbac.yaml
+    set:
+      deployment.replicaCount: 3
+      configMap.env.KUBECHECKS_CATCHUP_REPOS: org/repo
+      serviceAccount.automountServiceAccountToken: false
+    asserts:
+      - hasDocuments:
+          count: 0
 
   - it: keeps leader election off when the values say so
     template: templates/leader-election-rbac.yaml
@@ -90,13 +100,52 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: follows a KUBECHECKS_LEADER_ELECTION the user sets
+  - it: leaves leader election to a user who sets KUBECHECKS_LEADER_ELECTION
     template: templates/leader-election-rbac.yaml
     set:
+      deployment.replicaCount: 3
+      configMap.env.KUBECHECKS_CATCHUP_REPOS: org/repo
       configMap.env.KUBECHECKS_LEADER_ELECTION: "true"
     asserts:
       - hasDocuments:
-          count: 2
+          count: 0
+
+  - it: lists the user's leader election values once and uses their Lease name
+    release:
+      name: kubechecks
+    set:
+      leaderElection.enabled: true
+      deployment.env:
+        - name: KUBECHECKS_LEADER_ELECTION
+          value: "true"
+        - name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+          value: custom
+    asserts:
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION
+            value: "true"
+          count: 1
+      - template: templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+            value: kubechecks
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECHECKS_LEADER_ELECTION_LEASE_NAME
+            value: custom
+          count: 1
+      - template: templates/leader-election-rbac.yaml
+        documentIndex: 0
+        equal:
+          path: rules[1].resourceNames
+          value: [custom]
 
   - it: uses the user's spread constraints as given
     template: templates/deployment.yaml
