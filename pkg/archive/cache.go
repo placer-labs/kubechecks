@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/zapier/kubechecks/pkg"
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
@@ -349,33 +350,9 @@ func (c *Cache) updateCacheMetrics() {
 	// Update count
 	archiveCacheCount.Set(float64(len(c.entries)))
 
-	// Calculate total size
-	var totalSize int64
+	dirs := make([]string, 0, len(c.entries))
 	for _, entry := range c.entries {
-		size, err := calculateDirSize(entry.extractedPath)
-		if err != nil {
-			log.Warn().Err(err).Str("dir", entry.extractedPath).Msg("failed to calculate archive size")
-			continue
-		}
-		totalSize += size
+		dirs = append(dirs, entry.extractedPath)
 	}
-
-	archiveCacheSizeBytes.Set(float64(totalSize))
-}
-
-// Helper functions
-
-// calculateDirSize calculates the total size of a directory in bytes
-func calculateDirSize(path string) (int64, error) {
-	var size int64
-	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			size += info.Size()
-		}
-		return nil
-	})
-	return size, err
+	archiveCacheSizeBytes.Set(float64(pkg.TotalDirSize(dirs, "archive")))
 }
