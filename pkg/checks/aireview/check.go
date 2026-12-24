@@ -417,6 +417,10 @@ func buildChangedFilesContent(request checks.Request) string {
 		if err != nil {
 			continue
 		}
+		if tools.ContainsSecret(string(data)) {
+			parts = append(parts, fmt.Sprintf("### File: `%s`\n(left out: it defines a Secret)", f))
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("### File: `%s`\n```\n%s\n```", f, addLineNumbers(string(data))))
 	}
 
@@ -458,5 +462,10 @@ func formatSourceInfo(app v1alpha1.Application) string {
 // the same kinds as the get_diff and get_rendered_manifests tools (CRDs,
 // Secrets, and manifests whose kind can't be read).
 func inlineContext(renderedDiff string, yamlManifests []string) (string, string) {
-	return tools.FilterDiff(renderedDiff), strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
+	diff := tools.FilterDiff(renderedDiff)
+	if diff == "" && renderedDiff != "" {
+		// Say so, rather than reporting no changes.
+		diff = "Only CRDs or Secrets changed; their diff is left out."
+	}
+	return diff, strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
 }

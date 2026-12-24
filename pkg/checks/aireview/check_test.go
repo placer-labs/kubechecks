@@ -139,3 +139,24 @@ func TestInlineContextLeavesOutSecrets(t *testing.T) {
 	assert.Contains(t, manifests, "Deployment")
 	assert.NotContains(t, manifests, "c2VjcmV0")
 }
+
+// A CRD-only diff is reported as left out, not as no changes.
+func TestInlineContextCRDOnlyDiff(t *testing.T) {
+	diff, _ := inlineContext("===== apiextensions.k8s.io/CustomResourceDefinition /foos.example.com ======\n-  field: x", nil)
+	assert.Equal(t, "Only CRDs or Secrets changed; their diff is left out.", diff)
+
+	diff, _ = inlineContext("", nil)
+	assert.Empty(t, diff)
+}
+
+// A changed file that defines a Secret is named but its content left out.
+func TestBuildChangedFilesContentLeavesOutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "secret.yaml"), []byte("apiVersion: v1\nkind: ConfigMap\n---\napiVersion: v1\nkind: Secret\ndata:\n  password: c2VjcmV0\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "values.yaml"), []byte("replicas: 3\n"), 0o644))
+
+	got := buildChangedFilesContent(checks.Request{Repo: &git.Repo{Directory: dir}, ChangedFiles: []string{"secret.yaml", "values.yaml"}})
+	assert.Contains(t, got, "### File: `secret.yaml`\n(left out: it defines a Secret)")
+	assert.NotContains(t, got, "c2VjcmV0")
+	assert.Contains(t, got, "replicas: 3")
+}

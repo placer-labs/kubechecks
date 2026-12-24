@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/ghodss/yaml"
@@ -157,4 +158,18 @@ func AppInfoTool(appName, namespace, cluster, project string, sourceInfo string)
 			return string(b), nil
 		},
 	)
+}
+
+var yamlDocSeparator = regexp.MustCompile(`(?m)^---\s*$`)
+
+// ContainsSecret reports whether a YAML file defines a Secret in any of its
+// documents. Files that aren't YAML don't.
+func ContainsSecret(content string) bool {
+	for _, doc := range yamlDocSeparator.Split(content, -1) {
+		var meta typeMeta
+		if yaml.Unmarshal([]byte(doc), &meta) == nil && meta.Kind == "Secret" {
+			return true
+		}
+	}
+	return false
 }
