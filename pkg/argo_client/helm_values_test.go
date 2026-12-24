@@ -41,10 +41,10 @@ func TestContainsGlob(t *testing.T) {
 
 func TestCopyGlobValueFiles(t *testing.T) {
 	// helper to lay out a fake repo structure under a temp dir
-	setup := func(t *testing.T, files map[string]string) (repoRoot, destDir, srcAppPath, destAppDir string) {
+	setup := func(t *testing.T, files map[string]string) (repo *repoFiles, destDir, srcAppPath, destAppDir string) {
 		t.Helper()
 		root := t.TempDir()
-		repoRoot = filepath.Join(root, "repo")
+		repoRoot := filepath.Join(root, "repo")
 		destDir = filepath.Join(root, "package")
 		srcAppPath = filepath.Join(repoRoot, "app1")
 		destAppDir = filepath.Join(destDir, "app1")
@@ -57,11 +57,14 @@ func TestCopyGlobValueFiles(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
 			require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
 		}
-		return repoRoot, destDir, srcAppPath, destAppDir
+		repo, err := openRepoFiles(repoRoot)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = repo.Close() })
+		return repo, destDir, srcAppPath, destAppDir
 	}
 
 	t.Run("expands glob within source path", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, destAppDir := setup(t, map[string]string{
 			"values-clusterA.yaml": "a",
 			"values-clusterB.yaml": "b",
 			"unrelated.yaml":       "c",
@@ -70,7 +73,7 @@ func TestCopyGlobValueFiles(t *testing.T) {
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "./values-*.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "./values-*.yaml")
 		require.NoError(t, err)
 
 		assertFileContent(t, filepath.Join(destAppDir, "values-clusterA.yaml"), "a")
@@ -79,7 +82,7 @@ func TestCopyGlobValueFiles(t *testing.T) {
 	})
 
 	t.Run("expands glob in sibling directory", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, destAppDir := setup(t, map[string]string{
 			"../shared/values-1.yaml": "one",
 			"../shared/values-2.yaml": "two",
 			"../shared/other.yaml":    "skip",
@@ -88,7 +91,7 @@ func TestCopyGlobValueFiles(t *testing.T) {
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "../shared/values-*.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "../shared/values-*.yaml")
 		require.NoError(t, err)
 
 		assertFileContent(t, filepath.Join(destAppDir, "../shared/values-1.yaml"), "one")
@@ -97,43 +100,43 @@ func TestCopyGlobValueFiles(t *testing.T) {
 	})
 
 	t.Run("no matches with IgnoreMissingValueFiles is not an error", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, _ := setup(t, map[string]string{
 			"values.yaml": "x",
 		})
 
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{IgnoreMissingValueFiles: true},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "./missing-*.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "./missing-*.yaml")
 		require.NoError(t, err)
 	})
 
 	t.Run("no matches without IgnoreMissingValueFiles returns an error", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, _ := setup(t, map[string]string{
 			"values.yaml": "x",
 		})
 
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "./missing-*.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "./missing-*.yaml")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "matched no files")
 	})
 
 	t.Run("no matches with nil Helm returns an error", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, _ := setup(t, map[string]string{
 			"values.yaml": "x",
 		})
 
 		source := v1alpha1.ApplicationSource{}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "./missing-*.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "./missing-*.yaml")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "matched no files")
 	})
 
 	t.Run("preserves nested directory layout", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, destAppDir := setup(t, map[string]string{
 			"envs/dev/values.yaml":     "dev",
 			"envs/staging/values.yaml": "staging",
 			"envs/dev/skip.txt":        "skip",
@@ -142,7 +145,7 @@ func TestCopyGlobValueFiles(t *testing.T) {
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "./envs/*/values.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "./envs/*/values.yaml")
 		require.NoError(t, err)
 
 		assertFileContent(t, filepath.Join(destAppDir, "envs/dev/values.yaml"), "dev")
@@ -151,14 +154,14 @@ func TestCopyGlobValueFiles(t *testing.T) {
 	})
 
 	t.Run("absolute valueFile is rejected", func(t *testing.T) {
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, _, _ := setup(t, map[string]string{
 			"values.yaml": "x",
 		})
 
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{IgnoreMissingValueFiles: true},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "/etc/passwd")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "/etc/passwd")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "absolute value file paths are not permitted")
 	})
@@ -166,27 +169,26 @@ func TestCopyGlobValueFiles(t *testing.T) {
 	t.Run("path traversal escaping repo root is rejected", func(t *testing.T) {
 		// Create a sensitive file outside the repo root, and a glob that
 		// would match it via ../ traversal.
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, srcAppPath, _ := setup(t, map[string]string{
 			"values.yaml": "x",
 		})
-		outside := filepath.Join(filepath.Dir(repoRoot), "secrets")
+		outside := filepath.Join(filepath.Dir(filepath.Dir(srcAppPath)), "secrets")
 		require.NoError(t, os.MkdirAll(outside, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(outside, "password.yaml"), []byte("secret"), 0o600))
 
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "../../secrets/*.yaml")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "escapes repo root")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "../../secrets/*.yaml")
+		require.ErrorIs(t, err, errOutsideRepo)
 	})
 
 	t.Run("symlinked match escaping repo root is rejected", func(t *testing.T) {
 		// Plant a symlink inside the repo that points to a file outside it.
-		repoRoot, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
+		repo, destDir, srcAppPath, destAppDir := setup(t, map[string]string{
 			"values.yaml": "x",
 		})
-		outside := filepath.Join(filepath.Dir(repoRoot), "outside")
+		outside := filepath.Join(filepath.Dir(filepath.Dir(srcAppPath)), "outside")
 		require.NoError(t, os.MkdirAll(outside, 0o755))
 		target := filepath.Join(outside, "evil.yaml")
 		require.NoError(t, os.WriteFile(target, []byte("evil"), 0o600))
@@ -196,60 +198,10 @@ func TestCopyGlobValueFiles(t *testing.T) {
 		source := v1alpha1.ApplicationSource{
 			Helm: &v1alpha1.ApplicationSourceHelm{},
 		}
-		err := copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir, source, "./values-*.yaml")
+		err := copyGlobValueFiles(repo, destDir, "app1", source, "./values-*.yaml")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "escapes repo root")
+		assertFileMissing(t, filepath.Join(destAppDir, "values-evil.yaml"))
 	})
-}
-
-func TestAbsClean(t *testing.T) {
-	t.Run("cleans relative segments without resolving symlinks", func(t *testing.T) {
-		root := t.TempDir()
-		got, err := absClean(filepath.Join(root, "does", "..", "not", "exist"))
-		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(root, "not", "exist"), got)
-	})
-}
-
-func TestResolveExisting(t *testing.T) {
-	t.Run("evaluates symlinks for existing files", func(t *testing.T) {
-		root := t.TempDir()
-		target := filepath.Join(root, "real.txt")
-		require.NoError(t, os.WriteFile(target, []byte("x"), 0o600))
-		link := filepath.Join(root, "link.txt")
-		require.NoError(t, os.Symlink(target, link))
-
-		got, err := resolveExisting(link)
-		require.NoError(t, err)
-		// EvalSymlinks may resolve /var → /private/var on macOS; compare via
-		// the same resolution applied to the target.
-		expected, _ := filepath.EvalSymlinks(target)
-		assert.Equal(t, expected, got)
-	})
-
-	t.Run("returns an error for non-existent paths", func(t *testing.T) {
-		_, err := resolveExisting(filepath.Join(t.TempDir(), "missing"))
-		require.Error(t, err)
-	})
-}
-
-func TestIsWithin(t *testing.T) {
-	cases := map[string]struct {
-		child, parent string
-		expected      bool
-	}{
-		"identical":      {"/a/b", "/a/b", true},
-		"direct child":   {"/a/b/c", "/a/b", true},
-		"deep child":     {"/a/b/c/d/e", "/a/b", true},
-		"sibling":        {"/a/c", "/a/b", false},
-		"parent":         {"/a", "/a/b", false},
-		"prefix-but-not": {"/a/bc", "/a/b", false},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, isWithin(tc.child, tc.parent))
-		})
-	}
 }
 
 func assertFileContent(t *testing.T, path, expected string) {
