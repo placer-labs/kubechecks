@@ -74,6 +74,35 @@ func TestPlainManifestChange(t *testing.T) {
 	if strings.Contains(r.Comment, "e2e-helm-multi") {
 		t.Error("report includes e2e-helm-multi, which tracks another branch")
 	}
+
+	requireArchiveFromSignedLink(t, e.state(t), since)
+}
+
+// requireArchiveFromSignedLink checks kubechecks asked the API for the archive
+// with its token, then downloaded the signed link it was sent to without one.
+func requireArchiveFromSignedLink(t *testing.T, s fakeState, since int) {
+	t.Helper()
+	var asked, downloaded bool
+	for _, c := range s.Calls {
+		if c.Seq <= since || c.Method != http.MethodGet {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(c.Path, "/api/v3/repos/e2e/fixtures/zipball/"):
+			asked = true
+			if !c.Auth {
+				t.Errorf("%s was sent without a token", c.Path)
+			}
+		case strings.HasPrefix(c.Path, "/_codeload/"):
+			downloaded = downloaded || c.Status == http.StatusOK
+			if c.Auth {
+				t.Errorf("%s was sent an Authorization header", c.Path)
+			}
+		}
+	}
+	if !asked || !downloaded {
+		t.Errorf("archive link asked for: %v, downloaded: %v; want both", asked, downloaded)
+	}
 }
 
 func TestKustomizeBaseChange(t *testing.T) {

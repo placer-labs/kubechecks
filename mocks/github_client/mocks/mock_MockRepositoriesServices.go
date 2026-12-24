@@ -7,6 +7,7 @@ package github_client
 import (
 	"context"
 	"iter"
+	"net/url"
 
 	"github.com/google/go-github/v93/github"
 	mock "github.com/stretchr/testify/mock"
@@ -18,10 +19,19 @@ func NewMockRepositoriesServices(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockRepositoriesServices {
+	if helper, ok := t.(interface{ Helper() }); ok {
+		helper.Helper()
+	}
+
 	mock := &MockRepositoriesServices{}
 	mock.Mock.Test(t)
 
-	t.Cleanup(func() { mock.AssertExpectations(t) })
+	t.Cleanup(func() {
+		if helper, ok := t.(interface{ Helper() }); ok {
+			helper.Helper()
+		}
+		mock.AssertExpectations(t)
+	})
 
 	return mock
 }
@@ -85,7 +95,7 @@ type MockRepositoriesServices_CreateHook_Call struct {
 //   - owner string
 //   - repo string
 //   - hook *github.Hook
-func (_e *MockRepositoriesServices_Expecter) CreateHook(ctx interface{}, owner interface{}, repo interface{}, hook interface{}) *MockRepositoriesServices_CreateHook_Call {
+func (_e *MockRepositoriesServices_Expecter) CreateHook(ctx any, owner any, repo any, hook any) *MockRepositoriesServices_CreateHook_Call {
 	return &MockRepositoriesServices_CreateHook_Call{Call: _e.mock.On("CreateHook", ctx, owner, repo, hook)}
 }
 
@@ -174,7 +184,7 @@ type MockRepositoriesServices_CreateStatus_Call struct {
 //   - repo string
 //   - ref string
 //   - status github.RepoStatus
-func (_e *MockRepositoriesServices_Expecter) CreateStatus(ctx interface{}, owner interface{}, repo interface{}, ref interface{}, status interface{}) *MockRepositoriesServices_CreateStatus_Call {
+func (_e *MockRepositoriesServices_Expecter) CreateStatus(ctx any, owner any, repo any, ref any, status any) *MockRepositoriesServices_CreateStatus_Call {
 	return &MockRepositoriesServices_CreateStatus_Call{Call: _e.mock.On("CreateStatus", ctx, owner, repo, ref, status)}
 }
 
@@ -266,7 +276,7 @@ type MockRepositoriesServices_Get_Call struct {
 //   - ctx context.Context
 //   - owner string
 //   - repo string
-func (_e *MockRepositoriesServices_Expecter) Get(ctx interface{}, owner interface{}, repo interface{}) *MockRepositoriesServices_Get_Call {
+func (_e *MockRepositoriesServices_Expecter) Get(ctx any, owner any, repo any) *MockRepositoriesServices_Get_Call {
 	return &MockRepositoriesServices_Get_Call{Call: _e.mock.On("Get", ctx, owner, repo)}
 }
 
@@ -299,6 +309,106 @@ func (_c *MockRepositoriesServices_Get_Call) Return(repository *github.Repositor
 }
 
 func (_c *MockRepositoriesServices_Get_Call) RunAndReturn(run func(ctx context.Context, owner string, repo string) (*github.Repository, *github.Response, error)) *MockRepositoriesServices_Get_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetArchiveLink provides a mock function for the type MockRepositoriesServices
+func (_mock *MockRepositoriesServices) GetArchiveLink(ctx context.Context, owner string, repo string, archiveformat github.ArchiveFormat, opts *github.RepositoryContentGetOptions, maxRedirects int) (*url.URL, *github.Response, error) {
+	ret := _mock.Called(ctx, owner, repo, archiveformat, opts, maxRedirects)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetArchiveLink")
+	}
+
+	var r0 *url.URL
+	var r1 *github.Response
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, github.ArchiveFormat, *github.RepositoryContentGetOptions, int) (*url.URL, *github.Response, error)); ok {
+		return returnFunc(ctx, owner, repo, archiveformat, opts, maxRedirects)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, github.ArchiveFormat, *github.RepositoryContentGetOptions, int) *url.URL); ok {
+		r0 = returnFunc(ctx, owner, repo, archiveformat, opts, maxRedirects)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*url.URL)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, github.ArchiveFormat, *github.RepositoryContentGetOptions, int) *github.Response); ok {
+		r1 = returnFunc(ctx, owner, repo, archiveformat, opts, maxRedirects)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*github.Response)
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(context.Context, string, string, github.ArchiveFormat, *github.RepositoryContentGetOptions, int) error); ok {
+		r2 = returnFunc(ctx, owner, repo, archiveformat, opts, maxRedirects)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// MockRepositoriesServices_GetArchiveLink_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetArchiveLink'
+type MockRepositoriesServices_GetArchiveLink_Call struct {
+	*mock.Call
+}
+
+// GetArchiveLink is a helper method to define mock.On call
+//   - ctx context.Context
+//   - owner string
+//   - repo string
+//   - archiveformat github.ArchiveFormat
+//   - opts *github.RepositoryContentGetOptions
+//   - maxRedirects int
+func (_e *MockRepositoriesServices_Expecter) GetArchiveLink(ctx any, owner any, repo any, archiveformat any, opts any, maxRedirects any) *MockRepositoriesServices_GetArchiveLink_Call {
+	return &MockRepositoriesServices_GetArchiveLink_Call{Call: _e.mock.On("GetArchiveLink", ctx, owner, repo, archiveformat, opts, maxRedirects)}
+}
+
+func (_c *MockRepositoriesServices_GetArchiveLink_Call) Run(run func(ctx context.Context, owner string, repo string, archiveformat github.ArchiveFormat, opts *github.RepositoryContentGetOptions, maxRedirects int)) *MockRepositoriesServices_GetArchiveLink_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 github.ArchiveFormat
+		if args[3] != nil {
+			arg3 = args[3].(github.ArchiveFormat)
+		}
+		var arg4 *github.RepositoryContentGetOptions
+		if args[4] != nil {
+			arg4 = args[4].(*github.RepositoryContentGetOptions)
+		}
+		var arg5 int
+		if args[5] != nil {
+			arg5 = args[5].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+			arg5,
+		)
+	})
+	return _c
+}
+
+func (_c *MockRepositoriesServices_GetArchiveLink_Call) Return(uRL *url.URL, response *github.Response, err error) *MockRepositoriesServices_GetArchiveLink_Call {
+	_c.Call.Return(uRL, response, err)
+	return _c
+}
+
+func (_c *MockRepositoriesServices_GetArchiveLink_Call) RunAndReturn(run func(ctx context.Context, owner string, repo string, archiveformat github.ArchiveFormat, opts *github.RepositoryContentGetOptions, maxRedirects int) (*url.URL, *github.Response, error)) *MockRepositoriesServices_GetArchiveLink_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -358,7 +468,7 @@ type MockRepositoriesServices_GetContents_Call struct {
 //   - repo string
 //   - path string
 //   - opts *github.RepositoryContentGetOptions
-func (_e *MockRepositoriesServices_Expecter) GetContents(ctx interface{}, owner interface{}, repo interface{}, path interface{}, opts interface{}) *MockRepositoriesServices_GetContents_Call {
+func (_e *MockRepositoriesServices_Expecter) GetContents(ctx any, owner any, repo any, path any, opts any) *MockRepositoriesServices_GetContents_Call {
 	return &MockRepositoriesServices_GetContents_Call{Call: _e.mock.On("GetContents", ctx, owner, repo, path, opts)}
 }
 
@@ -434,7 +544,7 @@ type MockRepositoriesServices_ListHooksIter_Call struct {
 //   - owner string
 //   - repo string
 //   - opts *github.ListOptions
-func (_e *MockRepositoriesServices_Expecter) ListHooksIter(ctx interface{}, owner interface{}, repo interface{}, opts interface{}) *MockRepositoriesServices_ListHooksIter_Call {
+func (_e *MockRepositoriesServices_Expecter) ListHooksIter(ctx any, owner any, repo any, opts any) *MockRepositoriesServices_ListHooksIter_Call {
 	return &MockRepositoriesServices_ListHooksIter_Call{Call: _e.mock.On("ListHooksIter", ctx, owner, repo, opts)}
 }
 

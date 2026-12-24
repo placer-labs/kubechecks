@@ -24,6 +24,8 @@ type Call struct {
 	Path   string          `json:"path"`
 	Status int             `json:"status"`
 	Body   json.RawMessage `json:"body,omitempty"`
+	// Auth is set when the request carried an Authorization header.
+	Auth bool `json:"auth,omitempty"`
 }
 
 // Status is a commit status kubechecks set.
@@ -145,6 +147,11 @@ func (s *server) handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", s.record(api))
+	// Stands in for codeload.github.com, which serves the pre-signed archive
+	// links the API redirects to.
+	codeload := http.NewServeMux()
+	codeload.HandleFunc("GET /_codeload/{owner}/{repo}/zip/{sha}", s.getCodeload)
+	mux.Handle("/_codeload/", s.record(codeload))
 	mux.Handle("/"+s.owner+"/", git)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("POST /_e2e/prs", s.openPull)
@@ -180,7 +187,7 @@ func (s *server) record(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
 		next.ServeHTTP(sw, r)
 
-		c := Call{Time: time.Now().UTC(), Method: r.Method, Path: r.URL.Path, Status: sw.code}
+		c := Call{Time: time.Now().UTC(), Method: r.Method, Path: r.URL.Path, Status: sw.code, Auth: r.Header.Get("Authorization") != ""}
 		if json.Valid(body) {
 			c.Body = body
 		}
@@ -291,6 +298,8 @@ func (s *server) getPullFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, files)
 }
 
+// getZipball answers like GitHub: a redirect to a pre-signed download link
+// on another host, which needs no token.
 func (s *server) getZipball(w http.ResponseWriter, r *http.Request) {
 	if !s.ownRepo(r) {
 		notFound(w)
@@ -299,6 +308,27 @@ func (s *server) getZipball(w http.ResponseWriter, r *http.Request) {
 	sha := r.PathValue("sha")
 	if validSHA(sha) != nil {
 		notFound(w)
+		return
+	}
+	if _, err := s.fixtures.lookup(sha); err != nil {
+		notFound(w)
+		return
+	}
+	link := fmt.Sprintf("http://%s/_codeload/%s/%s/zip/%s?token=%s", r.Host, s.owner, s.repo, sha, codeloadToken(sha))
+	http.Redirect(w, r, link, http.StatusFound)
+}
+
+// codeloadToken is the signature in a download link.
+func codeloadToken(sha string) string { return "signed-" + sha }
+
+func (s *server) getCodeload(w http.ResponseWriter, r *http.Request) {
+	sha := r.PathValue("sha")
+	if !s.ownRepo(r) || validSHA(sha) != nil {
+		notFound(w)
+		return
+	}
+	if r.URL.Query().Get("token") != codeloadToken(sha) {
+		http.Error(w, "bad or expired token", http.StatusForbidden)
 		return
 	}
 

@@ -13,6 +13,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
+
+	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
 // HTTPError is returned when the archive server responds with a non-200 status code.
@@ -28,6 +30,29 @@ type HTTPError struct {
 func (e *HTTPError) Error() string {
 	return fmt.Sprintf("HTTP %d %s - URL: %s - Response: %s",
 		e.StatusCode, http.StatusText(e.StatusCode), e.URL, e.Body)
+}
+
+// staleLinkError marks a 403 or 404 from a pre-signed download link. The
+// link may just have expired, and the next attempt asks for a fresh one, so
+// it is retried.
+type staleLinkError struct{ err error }
+
+func (e *staleLinkError) Error() string { return e.err.Error() }
+func (e *staleLinkError) Unwrap() error { return e.err }
+
+// httpStatus returns the HTTP status behind a failed download: the download
+// itself (HTTPError) or the VCS API call that asked for the link
+// (vcs.StatusError).
+func httpStatus(err error) (int, bool) {
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode, true
+	}
+	var statusErr *vcs.StatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode, true
+	}
+	return 0, false
 }
 
 // extractError wraps failures that occur during local zip extraction.
@@ -279,9 +304,11 @@ func isRetriableDownloadError(ctx context.Context, err error) bool {
 	if errors.As(err, &extErr) {
 		return false
 	}
-	var httpErr *HTTPError
-	if errors.As(err, &httpErr) {
-		sc := httpErr.StatusCode
+	var stale *staleLinkError
+	if errors.As(err, &stale) {
+		return true
+	}
+	if sc, ok := httpStatus(err); ok {
 		// 404: archive may not be ready on CDN yet; 429: rate limited; 5xx: transient server errors
 		return sc == http.StatusNotFound ||
 			sc == http.StatusTooManyRequests ||

@@ -1,7 +1,6 @@
 package github_client
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -13,9 +12,10 @@ import (
 	"github.com/zapier/kubechecks/pkg/vcs"
 )
 
-// DownloadArchive returns the archive URL for downloading a repository at a specific commit
-func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (string, error) {
-	ctx, span := tracer.Start(ctx, "DownloadArchive")
+// GetArchive waits for GitHub to compute the PR's merge commit and returns
+// the archive of it.
+func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archive, error) {
+	ctx, span := tracer.Start(ctx, "GetArchive")
 	defer span.End()
 
 	// Retry configuration for waiting on GitHub to compute merge commit SHA.
@@ -31,7 +31,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 		// Get PR details to find merge_commit_sha
 		ghPR, err = c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 		if err != nil {
-			return "", errors.Wrap(err, "failed to get PR details")
+			return vcs.Archive{}, errors.Wrap(err, "failed to get PR details")
 		}
 
 		// CRITICAL: Validate that GitHub has processed the latest commit
@@ -70,7 +70,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 				Int("pr_number", pr.CheckID).
 				Str("head_sha", pr.SHA).
 				Msg("PR is not mergeable (has conflicts); stopping retries")
-			return "", errors.New("PR is not mergeable (has conflicts)")
+			return vcs.Archive{}, errors.New("PR is not mergeable (has conflicts)")
 		}
 
 		// If this is the last attempt, fail with detailed info
@@ -95,7 +95,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 				Int("attempts", attempt+1).
 				Str("reason", reason).
 				Msg("failed to get current merge commit SHA after retries")
-			return "", fmt.Errorf("PR merge commit SHA not ready (may have conflicts or GitHub still processing): %s", reason)
+			return vcs.Archive{}, fmt.Errorf("PR merge commit SHA not ready (may have conflicts or GitHub still processing): %s", reason)
 		}
 
 		// Wait before retrying (exponential backoff)
@@ -112,7 +112,7 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return vcs.Archive{}, ctx.Err()
 		case <-time.After(backoff):
 			// Exponential backoff with cap
 			backoff *= 2
@@ -124,28 +124,36 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
 
 	mergeCommitSHA := *ghPR.MergeCommitSHA
 
-	// Use the REST API zipball endpoint rather than the public web /archive/{sha}.zip URL.
-	// The web URL on github.com does not honor `Authorization: Bearer` for fine-grained
-	// PATs or App installation tokens on private repos and returns 404. The API endpoint
-	// honors all token types and 302s to a signed codeload URL on a different host;
-	// Go's http.Client strips the Authorization header on that cross-host redirect by
-	// default, so the signed URL (already authenticated via query string) is fetched
-	// without leaking the token. See issue #525.
-	//
-	// The API root is the one the REST client uses, which go-github normalized
-	// (it appends api/v3/ to a bare GitHub Enterprise host).
-	apiBase := cmp.Or(c.apiBaseURL, "https://api.github.com/")
-	archiveURL := fmt.Sprintf("%srepos/%s/%s/zipball/%s", apiBase, pr.Owner, pr.Name, mergeCommitSHA)
-
 	log.Debug().
 		Caller().
 		Str("repo", pr.FullName).
 		Int("pr_number", pr.CheckID).
 		Str("merge_commit_sha", mergeCommitSHA).
-		Str("archive_url", archiveURL).
-		Msg("generated archive URL")
+		Msg("merge commit ready for archive download")
 
-	return archiveURL, nil
+	return vcs.Archive{
+		SHA: mergeCommitSHA,
+		Link: func(ctx context.Context) (vcs.ArchiveLink, error) {
+			return c.archiveLink(ctx, pr.Owner, pr.Name, mergeCommitSHA)
+		},
+	}, nil
+}
+
+// archiveLink asks GitHub where to download the zipball of sha. The API
+// answers with a redirect to a pre-signed codeload URL that carries its own
+// credentials and expires within minutes, so the download sends no token and
+// each attempt asks again. Going through the SDK covers PAT, App and GitHub
+// Enterprise auth alike.
+func (c *Client) archiveLink(ctx context.Context, owner, repo, sha string) (vcs.ArchiveLink, error) {
+	u, resp, err := c.googleClient.Repositories.GetArchiveLink(ctx, owner, repo, github.Zipball, &github.RepositoryContentGetOptions{Ref: sha}, 0)
+	if err != nil {
+		err = fmt.Errorf("failed to get archive link: %w", err)
+		if resp != nil && resp.Response != nil {
+			return vcs.ArchiveLink{}, &vcs.StatusError{StatusCode: resp.StatusCode, Err: err}
+		}
+		return vcs.ArchiveLink{}, err
+	}
+	return vcs.ArchiveLink{URL: u.String(), Signed: true}, nil
 }
 
 func (c *Client) GetPullRequestHeadSHA(ctx context.Context, pr vcs.PullRequest) (string, error) {

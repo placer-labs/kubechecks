@@ -182,38 +182,32 @@ if cfg.ArchiveMode {
 }
 ```
 
-### 2. Get Archive URL from VCS
+### 2. Get the Archive from the VCS
 
-The manager asks the VCS client for the archive URL:
+The manager asks the VCS client for the archive: the commit it holds, and a
+function that returns where to download it from.
 
-**GitHub**:
 ```go
-// Returns: https://api.github.com/repos/{owner}/{repo}/zipball/{merge_commit_sha}
-archiveURL, err := githubClient.DownloadArchive(ctx, pr)
+archive, err := vcsClient.GetArchive(ctx, pr)
+// archive.SHA: the merge commit, used as the cache key
+// archive.Link(ctx): a download URL, plus any headers to send with it
 ```
+
+### 3. Get a Download Link
+
+The cache calls `archive.Link` once per download attempt.
+
+**GitHub**: `Repositories.GetArchiveLink` asks the REST API
+(`GET /repos/{owner}/{repo}/zipball/{merge_commit_sha}`) with the client's own
+credentials (PAT or GitHub App), without following the redirect. The answer is a
+pre-signed codeload URL on another host. It carries its own credentials and
+expires within minutes, so it is downloaded with no headers, and every attempt
+asks for a new one. A 403 or 404 from it may only mean it expired, so it is retried.
 
 **GitLab**:
 ```go
-// Returns: https://gitlab.com/api/v4/projects/{encoded}/repository/archive.zip?sha=refs/merge-requests/{iid}/merge
-archiveURL, err := gitlabClient.DownloadArchive(ctx, pr)
-```
-
-### 3. Get Authentication Headers
-
-The manager gets VCS-specific auth headers:
-
-**GitHub**:
-```go
-// Returns: {"Authorization": "Bearer <token>"}
-// For GitHub App auth, the token is fetched fresh from the installation transport,
-// so the call may make a network request and must be passed a context.
-authHeaders, err := githubClient.GetAuthHeaders(ctx)
-```
-
-**GitLab**:
-```go
-// Returns: {"PRIVATE-TOKEN": "glpat_xxxxx"}
-authHeaders, err := gitlabClient.GetAuthHeaders(ctx)
+// URL: {base}/api/v4/projects/{encoded}/repository/archive.zip?sha={merge_ref_sha}
+// Headers: {"PRIVATE-TOKEN": "glpat_xxxxx"}
 ```
 
 ### 4. Cache Lookup
@@ -291,20 +285,13 @@ results, err := runChecks(ctx, repo.Directory, changedFiles)
 https://api.github.com/repos/{owner}/{repo}/zipball/{merge_commit_sha}
 ```
 
-**Authentication**:
-```
-Authorization: Bearer <token>
-```
+**Authentication**: the API call that returns the download link goes through the
+go-github client, so it uses whatever that client is configured with:
+- Classic PAT (`ghp_*`), fine-grained PAT (`github_pat_*`) or OAuth user token
+  (`gho_*`) via `KUBECHECKS_VCS_TOKEN`.
+- GitHub App installation token (`ghs_*`), refreshed by the installation transport.
 
-Supported token sources:
-- Classic PAT (`ghp_*`) or fine-grained PAT (`github_pat_*`) via `KUBECHECKS_VCS_TOKEN`.
-- GitHub App installation token (`ghs_*`) — fetched fresh from the installation transport
-  on each archive download; no static token is needed in config.
-- OAuth user tokens (`gho_*`) are also accepted when set via `KUBECHECKS_VCS_TOKEN`.
-
-The REST API zipball endpoint 302s to a signed codeload URL on a different host;
-Go's `http.Client` strips the `Authorization` header on that cross-host redirect by
-default, so the bearer token is not leaked to the signed URL.
+The download itself, from the pre-signed codeload URL, sends no token.
 
 **Merge Commit SHA**:
 - GitHub provides `merge_commit_sha` in PR API response
@@ -320,38 +307,23 @@ default, so the bearer token is not leaked to the signed URL.
 ```go
 // pkg/vcs/github_client/client.go
 
-func (c *Client) GetAuthHeaders(ctx context.Context) (map[string]string, error) {
-    token := c.cfg.VcsToken
-    if c.appTokenSource != nil {
-        // GitHub App: fetch a fresh installation token.
-        t, err := c.appTokenSource.Token(ctx)
-        if err != nil {
-            return nil, errors.Wrap(err, "failed to fetch GitHub App installation token")
-        }
-        token = t
-    }
-    if token == "" {
-        // Surfaces as a typed authError to PostArchiveErrorMessage so the PR comment
-        // explains it's a config problem, not a transient one to retry.
-        return nil, errors.New("no GitHub credentials configured for archive download")
-    }
-    return map[string]string{
-        "Authorization": fmt.Sprintf("Bearer %s", token),
+func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archive, error) {
+    // Wait until GitHub has computed a current merge commit; fail if the PR
+    // has conflicts. (Simplified.)
+    pullRequest, err := c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
+    sha := pullRequest.GetMergeCommitSHA()
+
+    return vcs.Archive{
+        SHA: sha,
+        Link: func(ctx context.Context) (vcs.ArchiveLink, error) {
+            u, _, err := c.googleClient.Repositories.GetArchiveLink(ctx, pr.Owner, pr.Name,
+                github.Zipball, &github.RepositoryContentGetOptions{Ref: sha}, 0)
+            if err != nil {
+                return vcs.ArchiveLink{}, err
+            }
+            return vcs.ArchiveLink{URL: u.String(), Signed: true}, nil
+        },
     }, nil
-}
-
-func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (string, error) {
-    // Get PR details to find merge commit SHA
-    pullRequest, _, err := c.c.PullRequests.Get(ctx, owner, repo, pr.CheckID)
-
-    // Validate PR can be merged
-    if pullRequest.GetMergeable() == false {
-        return "", errors.New("PR has conflicts")
-    }
-
-    // Build archive URL
-    return fmt.Sprintf("https://api.github.com/repos/%s/%s/zipball/%s",
-        owner, repo, pullRequest.GetMergeCommitSHA()), nil
 }
 
 func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([]string, error) {
@@ -401,13 +373,7 @@ PRIVATE-TOKEN: glpat_xxxxxxxxxxxxx
 ```go
 // pkg/vcs/gitlab_client/client.go
 
-func (c *Client) GetAuthHeaders(_ context.Context) (map[string]string, error) {
-    return map[string]string{
-        "PRIVATE-TOKEN": c.cfg.VcsToken,
-    }, nil
-}
-
-func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (string, error) {
+func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archive, error) {
     // Get MR details
     mr, _, err := c.c.MergeRequests.GetMergeRequest(pr.FullName, pr.CheckID, nil)
 
@@ -423,9 +389,16 @@ func (c *Client) DownloadArchive(ctx context.Context, pr vcs.PullRequest) (strin
     mergeRef := fmt.Sprintf("refs/merge-requests/%d/merge", pr.CheckID)
     projectEncoded := strings.ReplaceAll(pr.FullName, "/", "%2F")
 
-    // Build archive URL
-    return fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/repository/archive.zip?sha=%s",
-        projectEncoded, mergeRef), nil
+    // Resolve the merge ref to a commit, and build the archive URL
+    sha, err := c.resolveMergeRefToSHA(ctx, pr.FullName, mergeRef)
+    archiveURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/repository/archive.zip?sha=%s",
+        projectEncoded, sha)
+    return vcs.Archive{
+        SHA: sha,
+        Link: func(context.Context) (vcs.ArchiveLink, error) {
+            return vcs.ArchiveLink{URL: archiveURL, Headers: map[string]string{"PRIVATE-TOKEN": c.cfg.VcsToken}}, nil
+        },
+    }, nil
 }
 
 func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([]string, error) {
@@ -742,16 +715,12 @@ Kubechecks will immediately fall back to git mode.
 
 ### Authentication
 
-- **GitHub**: Uses Bearer token. Sources:
-  - Classic PAT, fine-grained PAT, or OAuth user token from `KUBECHECKS_VCS_TOKEN`.
-  - GitHub App installation token — fetched fresh from the installation transport at
-    download time, so rotation is handled automatically and no static token is required.
+- **GitHub**: The API call for the download link uses the go-github client's
+  credentials (PAT, OAuth token, or a GitHub App installation token the transport
+  refreshes). The pre-signed codeload URL it returns is downloaded with no token.
 - **GitLab**: Uses Private token
 - **Storage**: Tokens are stored in memory, never written to disk
 - **Headers**: Auth headers are added per-request, not globally
-- **Cross-host redirects**: The GitHub REST zipball endpoint 302s to a signed codeload
-  URL. Go's `http.Client` strips `Authorization` on cross-host redirects by default, so
-  the bearer token is not leaked to the codeload host.
 
 ### Archive Integrity
 
@@ -792,10 +761,10 @@ GITHUB_TOKEN=xxx GITLAB_TOKEN=xxx go test -tags=integration ./pkg/archive/...
 ### Manual Testing
 
 ```bash
-# Test GitHub archive download
-curl -H "Authorization: Bearer $GITHUB_TOKEN" \
-  "https://api.github.com/repos/owner/repo/zipball/SHA" \
-  -o test.zip
+# Test GitHub archive download: get the signed link, then download it without a token
+link=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GITHUB_TOKEN" \
+  "https://api.github.com/repos/owner/repo/zipball/SHA")
+curl -L "$link" -o test.zip
 
 # Test GitLab archive download
 curl -H "PRIVATE-TOKEN: $GITLAB_TOKEN" \

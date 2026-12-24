@@ -72,6 +72,7 @@ type (
 		Path   string          `json:"path"`
 		Status int             `json:"status"`
 		Body   json.RawMessage `json:"body"`
+		Auth   bool            `json:"auth"`
 	}
 	commitStatus struct {
 		Seq       int    `json:"seq"`

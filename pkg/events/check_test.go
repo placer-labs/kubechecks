@@ -465,7 +465,7 @@ func TestProcessReleasesClonedRepos(t *testing.T) {
 
 	vcsClient := new(vcsmocks.MockClient)
 	vcsClient.EXPECT().CloneUsername().Return("clone-username")
-	vcsClient.EXPECT().DownloadArchive(mock.Anything, pr).Return("", errors.New("no archive"))
+	vcsClient.EXPECT().GetArchive(mock.Anything, pr).Return(vcs.Archive{}, errors.New("no archive"))
 	vcsClient.EXPECT().MaxCommentLength().Return(65535).Maybe()
 	vcsClient.EXPECT().PostMessage(mock.Anything, pr, mock.Anything).Return(&msg.Message{}, nil).Maybe()
 	vcsClient.EXPECT().CommitStatus(mock.Anything, pr, mock.Anything).Return(nil).Maybe()
