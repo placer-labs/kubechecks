@@ -199,7 +199,8 @@ The cache calls `archive.Link` once per download attempt.
 
 **GitHub**: `Repositories.GetArchiveLink` asks the REST API
 (`GET /repos/{owner}/{repo}/zipball/{merge_commit_sha}`) with the client's own
-credentials (PAT or GitHub App), without following the redirect. The answer is a
+credentials (PAT or GitHub App), following a 301 for a moved repo but not the
+redirect to the download. The answer is a
 pre-signed codeload URL on another host. It carries its own credentials and
 expires within minutes, so it is downloaded with no headers, and every attempt
 asks for a new one. A 403 or 404 from it may only mean it expired, so it is retried.
@@ -317,7 +318,7 @@ func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archiv
         SHA: sha,
         Link: func(ctx context.Context) (vcs.ArchiveLink, error) {
             u, _, err := c.googleClient.Repositories.GetArchiveLink(ctx, pr.Owner, pr.Name,
-                github.Zipball, &github.RepositoryContentGetOptions{Ref: sha}, 0)
+                github.Zipball, &github.RepositoryContentGetOptions{Ref: sha}, 1)
             if err != nil {
                 return vcs.ArchiveLink{}, err
             }

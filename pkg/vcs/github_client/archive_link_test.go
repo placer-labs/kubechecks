@@ -147,15 +147,15 @@ func testZip(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-// Each call to Link asks GitHub again, for the merge commit, without
-// following the redirect, so an expired link is replaced by a fresh one.
+// Each call to Link asks GitHub again, for the merge commit, following
+// only a 301 for a moved repo, so an expired link is replaced by a fresh one.
 func TestArchiveLinkIsFreshPerCall(t *testing.T) {
 	repos := githubMocks.NewMockRepositoriesServices(t)
 	opts := &github.RepositoryContentGetOptions{Ref: "merge-sha"}
 	first, _ := url.Parse("https://codeload.github.com/org/repo/zip/merge-sha?token=one")
 	second, _ := url.Parse("https://codeload.github.com/org/repo/zip/merge-sha?token=two")
-	repos.EXPECT().GetArchiveLink(mock.Anything, "org", "repo", github.Zipball, opts, 0).Return(first, nil, nil).Once()
-	repos.EXPECT().GetArchiveLink(mock.Anything, "org", "repo", github.Zipball, opts, 0).Return(second, nil, nil).Once()
+	repos.EXPECT().GetArchiveLink(mock.Anything, "org", "repo", github.Zipball, opts, 1).Return(first, nil, nil).Once()
+	repos.EXPECT().GetArchiveLink(mock.Anything, "org", "repo", github.Zipball, opts, 1).Return(second, nil, nil).Once()
 
 	c := &Client{
 		googleClient: &GClient{
@@ -173,4 +173,26 @@ func TestArchiveLinkIsFreshPerCall(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first.String(), l1.URL)
 	assert.Equal(t, second.String(), l2.URL)
+}
+
+// A renamed or transferred repo answers with a 301 to its new API path. The
+// client follows it and returns the signed link from there.
+func TestArchiveLinkFollowsMovedRepo(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v3/repos/old/name/zipball/merge-sha", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/api/v3/repositories/42/zipball/merge-sha", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /api/v3/repositories/42/zipball/merge-sha", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://codeload.example.com/zip/merge-sha?token=sig", http.StatusFound)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, err := CreateGithubClient(t.Context(), config.ServerConfig{
+		VcsToken: "t", VcsUsername: "bot", VcsEmail: "bot@example.com", VcsBaseUrl: srv.URL, VcsUploadUrl: srv.URL,
+	})
+	require.NoError(t, err)
+
+	link, err := c.archiveLink(t.Context(), "old", "name", "merge-sha")
+	require.NoError(t, err)
+	assert.Equal(t, "https://codeload.example.com/zip/merge-sha?token=sig", link.URL)
 }

@@ -142,10 +142,11 @@ func (c *Client) GetArchive(ctx context.Context, pr vcs.PullRequest) (vcs.Archiv
 // archiveLink asks GitHub where to download the zipball of sha. The API
 // answers with a redirect to a pre-signed codeload URL that carries its own
 // credentials and expires within minutes, so the download sends no token and
-// each attempt asks again. Going through the SDK covers PAT, App and GitHub
+// each attempt asks again. One 301 is followed, since GitHub answers a renamed
+// or transferred repo with one (go-github follows it only on the same host). Going through the SDK covers PAT, App and GitHub
 // Enterprise auth alike.
 func (c *Client) archiveLink(ctx context.Context, owner, repo, sha string) (vcs.ArchiveLink, error) {
-	u, resp, err := c.googleClient.Repositories.GetArchiveLink(ctx, owner, repo, github.Zipball, &github.RepositoryContentGetOptions{Ref: sha}, 0)
+	u, resp, err := c.googleClient.Repositories.GetArchiveLink(ctx, owner, repo, github.Zipball, &github.RepositoryContentGetOptions{Ref: sha}, 1)
 	if err != nil {
 		err = fmt.Errorf("failed to get archive link: %w", err)
 		if resp != nil && resp.Response != nil {

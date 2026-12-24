@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,7 @@ func NewDownloader() *Downloader {
 func (d *Downloader) DownloadAndExtract(ctx context.Context, archiveURL, targetDir string, authHeaders map[string]string) (string, error) {
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Str("target_dir", targetDir).
 		Msg("downloading and extracting archive")
 
@@ -103,7 +104,7 @@ func (d *Downloader) DownloadAndExtract(ctx context.Context, archiveURL, targetD
 	}
 
 	log.Info().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Str("extracted_path", extractedPath).
 		Msg("archive downloaded and extracted successfully")
 
@@ -120,7 +121,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
 	if err != nil {
 		archiveDownloadFailed.Inc()
-		return nil, errors.Wrap(err, "failed to create request")
+		return nil, errors.Errorf("failed to create request for %s", redactURL(archiveURL))
 	}
 
 	// Add authentication headers
@@ -132,6 +133,11 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
 		archiveDownloadFailed.Inc()
+		// The *url.Error carries the URL; keep a signed link's query out of logs.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = redactURL(urlErr.URL)
+		}
 		return nil, errors.Wrap(err, "failed to download archive")
 	}
 	defer func() {
@@ -143,7 +149,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	// Log response details for debugging
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Int("status_code", resp.StatusCode).
 		Str("content_type", resp.Header.Get("Content-Type")).
 		Int64("content_length", resp.ContentLength).
@@ -163,7 +169,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 	}
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Int("bytes_read", len(data)).
 		Str("first_bytes_hex", fmt.Sprintf("%x", data[:previewLen])).
 		Msg("read response body")
@@ -175,7 +181,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 		if len(bodySnippet) > 500 {
 			bodySnippet = bodySnippet[:500] + "..."
 		}
-		return nil, &HTTPError{StatusCode: resp.StatusCode, URL: archiveURL, Body: bodySnippet}
+		return nil, &HTTPError{StatusCode: resp.StatusCode, URL: redactURL(archiveURL), Body: bodySnippet}
 	}
 
 	archiveDownloadSuccess.Inc()
@@ -183,7 +189,7 @@ func (d *Downloader) download(ctx context.Context, archiveURL string, authHeader
 
 	log.Debug().
 		Caller().
-		Str("url", archiveURL).
+		Str("url", redactURL(archiveURL)).
 		Int("size_bytes", len(data)).
 		Msg("archive downloaded")
 
@@ -376,4 +382,18 @@ func (d *Downloader) extractFile(file *zip.File, root *os.Root) error {
 	}
 
 	return nil
+}
+
+// redactURL is a download URL fit for logs and error messages: a pre-signed
+// link carries its credential in the query string, so the query is left out.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	if u.RawQuery != "" {
+		u.RawQuery = "REDACTED"
+	}
+	u.User = nil
+	return u.String()
 }
