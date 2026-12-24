@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"runtime/debug"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg/generator"
@@ -101,12 +101,12 @@ func generateMatcher(ce *CheckEvent, repo *git.Repo) error {
 	log.Debug().Caller().Msg("using the argocd matcher")
 	m, err := affected_apps.NewArgocdMatcher(ce.ctr.VcsToArgoMap, repo)
 	if err != nil {
-		return errors.Wrap(err, "failed to create argocd matcher")
+		return fmt.Errorf("failed to create argocd matcher: %w", err)
 	}
 	ce.matcher = m
 	cfg, err := repo_config.LoadRepoConfig(repo.Directory)
 	if err != nil {
-		return errors.Wrap(err, "failed to load repo config")
+		return fmt.Errorf("failed to load repo config: %w", err)
 	} else if cfg != nil {
 		log.Debug().Caller().Msg("using the config matcher")
 		configMatcher := affected_apps.NewConfigMatcher(cfg, ce.ctr)
@@ -160,7 +160,7 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 
 	err = initMatcherFn(ce, repo)
 	if err != nil {
-		return errors.Wrap(err, "failed to create argocd matcher")
+		return fmt.Errorf("failed to create argocd matcher: %w", err)
 	}
 
 	// use the changed file path to get the list of affected apps
@@ -261,7 +261,7 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 func canonicalize(cloneURL string) (pkg.RepoURL, error) {
 	parsed, _, err := pkg.NormalizeRepoUrl(cloneURL)
 	if err != nil {
-		return pkg.RepoURL{}, errors.Wrap(err, "failed to parse clone url")
+		return pkg.RepoURL{}, fmt.Errorf("failed to parse clone url: %w", err)
 	}
 
 	return parsed, nil
@@ -285,7 +285,7 @@ func (ce *CheckEvent) getRepo(ctx context.Context, cloneURL, branchName string) 
 
 	parsed, err := canonicalize(cloneURL)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to parse clone url")
+		return nil, fmt.Errorf("failed to parse clone url: %w", err)
 	}
 	cloneURL = parsed.CloneURL(ce.ctr.VcsClient.CloneUsername())
 
@@ -301,7 +301,7 @@ func (ce *CheckEvent) getRepo(ctx context.Context, cloneURL, branchName string) 
 
 	repo, err = ce.repoManager.Clone(ctx, cloneURL, branchName)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to clone repo")
+		return nil, fmt.Errorf("failed to clone repo: %w", err)
 	}
 
 	ce.clonedRepos[reposKey] = repo
@@ -311,7 +311,7 @@ func (ce *CheckEvent) getRepo(ctx context.Context, cloneURL, branchName string) 
 	if branchName == "HEAD" {
 		remoteHeadBranchName, err := repo.GetRemoteHead(ctx)
 		if err != nil {
-			return repo, errors.Wrap(err, "failed to determine remote head")
+			return repo, fmt.Errorf("failed to determine remote head: %w", err)
 		}
 
 		repo.BranchName = remoteHeadBranchName
@@ -324,7 +324,7 @@ func (ce *CheckEvent) getRepo(ctx context.Context, cloneURL, branchName string) 
 	if _, ok := ce.clonedRepos[headKey]; !ok {
 		remoteHeadBranchName, err := repo.GetRemoteHead(ctx)
 		if err != nil {
-			return repo, errors.Wrap(err, "failed to determine remote head")
+			return repo, fmt.Errorf("failed to determine remote head: %w", err)
 		}
 		if remoteHeadBranchName == repo.BranchName {
 			ce.clonedRepos[headKey] = repo
@@ -454,7 +454,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		if postErr := ce.ctr.ArchiveManager.PostConflictMessage(ctx, ce.pullRequest); postErr != nil {
 			ce.logger.Error().Caller().Err(postErr).Msg("failed to post conflict message")
 		}
-		return errors.Wrap(err, "Failed to validate pull request for archive processing")
+		return fmt.Errorf("failed to validate pull request for archive processing: %w", err)
 	}
 
 	// Download and extract archive (contains merged state)
@@ -467,7 +467,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		if postErr := ce.ctr.ArchiveManager.PostArchiveErrorMessage(ctx, ce.pullRequest, err); postErr != nil {
 			ce.logger.Error().Caller().Err(postErr).Msg("failed to post archive error message")
 		}
-		return errors.Wrap(err, "failed to download archive")
+		return fmt.Errorf("failed to download archive: %w", err)
 	}
 	defer ce.ctr.ArchiveManager.Release(repo.CloneURL, repo.MergeCommitSHA)
 
@@ -475,7 +475,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	// This prevents workers from re-cloning with git
 	parsed, err := canonicalize(ce.pullRequest.CloneURL)
 	if err != nil {
-		return errors.Wrap(err, "failed to canonicalize clone URL")
+		return fmt.Errorf("failed to canonicalize clone URL: %w", err)
 	}
 	ce.repoLock.Lock()
 	// Store under the HeadRef key (the branch being checked)
@@ -497,7 +497,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	// Get changed files from VCS API (replaces git diff)
 	ce.fileList, err = ce.ctr.ArchiveManager.GetChangedFiles(ctx, ce.pullRequest)
 	if err != nil {
-		return errors.Wrap(err, "failed to get changed files from VCS API")
+		return fmt.Errorf("failed to get changed files from VCS API: %w", err)
 	}
 	ce.logger.Info().
 		Int("file_count", len(ce.fileList)).
@@ -506,7 +506,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 
 	// Generate a list of affected apps, storing them within the CheckEvent (also returns but discarded here)
 	if err = ce.GenerateListOfAffectedApps(ctx, repo, ce.pullRequest.BaseRef, generateMatcher); err != nil {
-		return errors.Wrap(err, "failed to generate a list of affected apps")
+		return fmt.Errorf("failed to generate a list of affected apps: %w", err)
 	}
 
 	if ce.isSuperseded(ctx) {
@@ -521,7 +521,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 		ce.logger.Info().Msg("No affected apps or appsets, skipping")
 		note, err := ce.ctr.VcsClient.PostMessage(ctx, ce.pullRequest, fmt.Sprintf("## Kubechecks %s Report\nNo changes", ce.ctr.Config.Identifier))
 		if err != nil {
-			return errors.Wrap(err, "failed to post changes")
+			return fmt.Errorf("failed to post changes: %w", err)
 		}
 		if note != nil {
 			ce.pullRequest.ReportURL = note.URL
@@ -532,7 +532,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	// We make one comment per run, containing output for all the apps
 	ce.vcsNote, err = ce.createNote(ctx)
 	if err != nil {
-		return errors.Wrap(err, "failed to create note")
+		return fmt.Errorf("failed to create note: %w", err)
 	}
 	// The final commit status links to this comment.
 	ce.pullRequest.ReportURL = ce.vcsNote.URL
@@ -632,7 +632,7 @@ func (ce *CheckEvent) process(ctx context.Context) (retErr error) {
 	ce.CommitStatus(ctx, worstStatus)
 
 	if postErr != nil {
-		return errors.Wrap(postErr, "failed to push comment")
+		return fmt.Errorf("failed to push comment: %w", postErr)
 	}
 
 	return nil

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/go-github/v93/github"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/shurcooL/githubv4"
 
@@ -43,7 +42,7 @@ func (c *Client) PostMessage(ctx context.Context, pr vcs.PullRequest, message st
 
 	if err != nil {
 		telemetry.SetError(span, err, "Create Pull Request comment")
-		return nil, errors.Wrap(err, "could not post message to PR")
+		return nil, fmt.Errorf("could not post message to PR: %w", err)
 	}
 
 	m := msg.NewMessage(pr.FullName, pr.CheckID, int(comment.GetID()), c)

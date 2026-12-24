@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
@@ -174,7 +173,7 @@ func NewWithViper(v *viper.Viper) (ServerConfig, error) {
 
 		return value, nil
 	})); err != nil {
-		return cfg, errors.Wrap(err, "failed to read configuration")
+		return cfg, fmt.Errorf("failed to read configuration: %w", err)
 	}
 
 	if cfg.VcsBaseUrl == "" {

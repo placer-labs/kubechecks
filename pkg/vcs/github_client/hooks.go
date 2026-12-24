@@ -2,6 +2,7 @@ package github_client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/google/go-github/v93/github"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
 	"github.com/zapier/kubechecks/pkg/vcs"
@@ -102,11 +102,11 @@ func (c *Client) ParseHook(ctx context.Context, r *http.Request, request []byte)
 func (c *Client) GetHookByUrl(ctx context.Context, ownerAndRepoName, webhookUrl string) (*vcs.WebHookConfig, error) {
 	owner, repoName, err := parseRepo(ownerAndRepoName)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to parse repo url")
+		return nil, fmt.Errorf("failed to parse repo url: %w", err)
 	}
 	for item, err := range c.googleClient.Repositories.ListHooksIter(ctx, owner, repoName, &github.ListOptions{PerPage: 100}) {
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to list hooks")
+			return nil, fmt.Errorf("failed to list hooks: %w", err)
 		}
 		if hookPayloadURL := item.GetConfig().GetURL(); hookPayloadURL == webhookUrl {
 			return &vcs.WebHookConfig{
@@ -121,7 +121,7 @@ func (c *Client) GetHookByUrl(ctx context.Context, ownerAndRepoName, webhookUrl 
 func (c *Client) CreateHook(ctx context.Context, ownerAndRepoName, webhookUrl, webhookSecret string) error {
 	owner, repoName, err := parseRepo(ownerAndRepoName)
 	if err != nil {
-		return errors.Wrap(err, "failed to parse repo url")
+		return fmt.Errorf("failed to parse repo url: %w", err)
 	}
 	_, resp, err := c.googleClient.Repositories.CreateHook(ctx, owner, repoName, &github.Hook{
 		Active: new(true),
@@ -136,12 +136,13 @@ func (c *Client) CreateHook(ctx context.Context, ownerAndRepoName, webhookUrl, w
 		},
 		Name: new("web"),
 	})
-	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	// go-github returns an error for any non-2xx status.
+	if err != nil {
 		statusCode := 0
 		if resp != nil {
 			statusCode = resp.StatusCode
 		}
-		return errors.Wrap(err, fmt.Sprintf("failed to create hook, statuscode: %d", statusCode))
+		return fmt.Errorf("failed to create hook, statuscode: %d: %w", statusCode, err)
 	}
 	return nil
 }
@@ -158,17 +159,17 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 	repoName := m[2]
 	prNumber, err := strconv.ParseInt(m[3], 10, 32)
 	if err != nil {
-		return nilPr, errors.Wrap(err, "failed to parse int")
+		return nilPr, fmt.Errorf("failed to parse int: %w", err)
 	}
 
 	repoInfo, _, err := c.googleClient.Repositories.Get(ctx, ownerName, repoName)
 	if err != nil {
-		return nilPr, errors.Wrap(err, "failed to get repo")
+		return nilPr, fmt.Errorf("failed to get repo: %w", err)
 	}
 
 	pullRequest, err := c.getPullRequest(ctx, ownerName, repoName, int(prNumber))
 	if err != nil {
-		return nilPr, errors.Wrap(err, "failed to get pull request")
+		return nilPr, fmt.Errorf("failed to get pull request: %w", err)
 	}
 
 	var labels []string

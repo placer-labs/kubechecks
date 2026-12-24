@@ -2,13 +2,14 @@ package archive
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
 
@@ -62,7 +63,7 @@ func NewCache(cfg Config) (*Cache, error) {
 
 	// Create base directory
 	if err := os.MkdirAll(cfg.BaseDir, 0o700); err != nil {
-		return nil, errors.Wrapf(err, "failed to create archive cache directory %s", cfg.BaseDir)
+		return nil, fmt.Errorf("failed to create archive cache directory %s: %w", cfg.BaseDir, err)
 	}
 
 	log.Info().
@@ -129,7 +130,9 @@ func (c *Cache) GetOrDownload(ctx context.Context, archive vcs.Archive) (string,
 			// rather than waiting through the full retry window.
 			select {
 			case <-ctx.Done():
-				return "", errors.Wrapf(ctx.Err(), "archive download retry interrupted after transient failure: %v", lastErr)
+				// Only the context error is wrapped: callers see a cancellation,
+				// not the transient failure that led to the retry.
+				return "", fmt.Errorf("archive download retry interrupted after transient failure: %v: %w", lastErr, ctx.Err()) //nolint:errorlint // see above
 			case <-time.After(retryDelay):
 				retryDelay *= 2
 			}
@@ -154,7 +157,7 @@ func (c *Cache) GetOrDownload(ctx context.Context, archive vcs.Archive) (string,
 
 			link, err := archive.Link(ctx)
 			if err != nil {
-				return nil, errors.Wrap(err, "failed to get archive download link")
+				return nil, fmt.Errorf("failed to get archive download link: %w", err)
 			}
 			extractedPath, err := c.downloader.DownloadAndExtract(ctx, link.URL, targetDir, link.Headers)
 			if err != nil {
@@ -163,7 +166,7 @@ func (c *Cache) GetOrDownload(ctx context.Context, archive vcs.Archive) (string,
 					(httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound) {
 					err = &staleLinkError{err: err}
 				}
-				return nil, errors.Wrap(err, "failed to download and extract archive")
+				return nil, fmt.Errorf("failed to download and extract archive: %w", err)
 			}
 
 			entry = &CacheEntry{
@@ -221,7 +224,7 @@ func (c *Cache) GetOrDownload(ctx context.Context, archive vcs.Archive) (string,
 		log.Warn().Err(removeErr).Str("dir", targetDir).Msg("failed to clean up archive directory after failed download")
 	}
 
-	return "", errors.Wrap(lastErr, "failed to download and extract archive")
+	return "", fmt.Errorf("failed to download and extract archive: %w", lastErr)
 }
 
 // acquire takes a reference on a cached archive under the write lock, so it

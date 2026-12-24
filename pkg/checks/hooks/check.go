@@ -12,7 +12,6 @@ import (
 	"github.com/argoproj/argo-cd/gitops-engine/v3/pkg/utils/kube"
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/ghodss/yaml"
-	"github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/zapier/kubechecks/pkg"
@@ -26,12 +25,12 @@ func Check(_ context.Context, request checks.Request) (msg.Result, error) {
 	for _, manifest := range request.JsonManifests {
 		obj, err := v1alpha1.UnmarshalToUnstructured(manifest)
 		if err != nil {
-			return msg.Result{}, errors.Wrap(err, "failed to parse manifest")
+			return msg.Result{}, fmt.Errorf("failed to parse manifest: %w", err)
 		}
 
 		waves, err := phasesAndWaves(obj)
 		if err != nil {
-			return msg.Result{}, errors.Wrap(err, "failed to get phases and waves")
+			return msg.Result{}, fmt.Errorf("failed to get phases and waves: %w", err)
 		}
 		if len(waves) == 0 {
 			continue
@@ -40,7 +39,7 @@ func Check(_ context.Context, request checks.Request) (msg.Result, error) {
 		// hook resources are rendered verbatim into the PR/MR comment, so mask
 		// secret values the same way Argo CD does in its UI and diffs
 		if obj, err = hideSecretData(obj); err != nil {
-			return msg.Result{}, errors.Wrap(err, "failed to hide secret data")
+			return msg.Result{}, fmt.Errorf("failed to hide secret data: %w", err)
 		}
 		for _, hookInfo := range waves {
 			grouped.addResource(hookInfo.hookType, hookInfo.hookWave, obj)
@@ -62,7 +61,7 @@ func Check(_ context.Context, request checks.Request) (msg.Result, error) {
 				data, err := yaml.Marshal(r.Object)
 				renderedResource := strings.TrimSpace(string(data))
 				if err != nil {
-					return msg.Result{}, errors.Wrap(err, "failed to unmarshal yaml")
+					return msg.Result{}, fmt.Errorf("failed to unmarshal yaml: %w", err)
 				}
 
 				renderedResource = collapsible(
@@ -162,7 +161,7 @@ func phasesAndWaves(obj *unstructured.Unstructured) ([]hookInfo, error) {
 	}
 	if syncWaveStr != "" {
 		if syncWave, err = strconv.ParseInt(syncWaveStr, 10, waveNumBits); err != nil {
-			return nil, errors.Wrapf(err, "failed to parse sync wave %s", syncWaveStr)
+			return nil, fmt.Errorf("failed to parse sync wave %s: %w", syncWaveStr, err)
 		}
 	}
 

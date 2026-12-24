@@ -1,11 +1,11 @@
 package argo_client
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
-	"github.com/pkg/errors"
 	"github.com/zapier/kubechecks/pkg"
 )
 
@@ -16,7 +16,7 @@ func addFile(repoRoot string, tempDir string, relPath string) error {
 	// Get relative path from repo root
 	relPath, err := filepath.Rel(repoRoot, absDepPath)
 	if err != nil {
-		return errors.Wrapf(err, "failed to get relative path for %s", absDepPath)
+		return fmt.Errorf("failed to get relative path for %s: %w", absDepPath, err)
 	}
 
 	// check if the file exists in the temp directory
@@ -28,7 +28,7 @@ func addFile(repoRoot string, tempDir string, relPath string) error {
 
 	dstdir := filepath.Dir(tempPath)
 	if err := os.MkdirAll(dstdir, 0o700); err != nil {
-		return errors.Wrap(err, "failed to make directories")
+		return fmt.Errorf("failed to make directories: %w", err)
 	}
 
 	r, err := os.Open(absDepPath)
@@ -50,6 +50,8 @@ func addFile(repoRoot string, tempDir string, relPath string) error {
 		}
 	}()
 
-	_, err = io.Copy(w, r)
-	return errors.Wrap(err, "failed to copy file")
+	if _, err = io.Copy(w, r); err != nil {
+		return fmt.Errorf("failed to copy file: %w", err)
+	}
+	return nil
 }

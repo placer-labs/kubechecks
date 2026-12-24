@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -14,7 +15,6 @@ import (
 	gogitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	gogithttp "github.com/go-git/go-git/v5/plumbing/transport/http"
-	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
 	"github.com/zapier/kubechecks/pkg"
@@ -96,7 +96,7 @@ func (r *Repo) Clone(ctx context.Context) error {
 	if r.Directory == "" {
 		r.Directory, err = os.MkdirTemp("/tmp", "kubechecks-repo-")
 		if err != nil {
-			return errors.Wrap(err, "failed to make temp dir")
+			return fmt.Errorf("failed to make temp dir: %w", err)
 		}
 	}
 
@@ -111,7 +111,7 @@ func (r *Repo) Clone(ctx context.Context) error {
 
 	auth, err := r.getAuth(ctx)
 	if err != nil {
-		return errors.Wrap(err, "failed to get git credentials")
+		return fmt.Errorf("failed to get git credentials: %w", err)
 	}
 
 	// Prepare clone options
@@ -146,14 +146,14 @@ func (r *Repo) Clone(ctx context.Context) error {
 				if err == nil {
 					worktree, wtErr := repo.Worktree()
 					if wtErr != nil {
-						err = errors.Wrap(wtErr, "failed to get worktree for SHA checkout")
+						err = fmt.Errorf("failed to get worktree for SHA checkout: %w", wtErr)
 					} else {
 						checkoutErr := worktree.Checkout(&gogit.CheckoutOptions{
 							Hash:  plumbing.NewHash(r.BranchName),
 							Force: true,
 						})
 						if checkoutErr != nil {
-							err = errors.Wrapf(checkoutErr, "failed to checkout commit SHA %s", r.BranchName)
+							err = fmt.Errorf("failed to checkout commit SHA %s: %w", r.BranchName, checkoutErr)
 						}
 					}
 				}
@@ -162,7 +162,7 @@ func (r *Repo) Clone(ctx context.Context) error {
 
 		if err != nil {
 			log.Error().Err(err).Msg("unable to clone repository with go-git")
-			return errors.Wrap(err, "failed to clone repository")
+			return fmt.Errorf("failed to clone repository: %w", err)
 		}
 	}
 
@@ -189,19 +189,19 @@ func (r *Repo) setupRemoteHead(ctx context.Context, repo *gogit.Repository) erro
 	// Query the remote to find the default branch
 	remote, err := repo.Remote("origin")
 	if err != nil {
-		return errors.Wrap(err, "failed to get origin remote")
+		return fmt.Errorf("failed to get origin remote: %w", err)
 	}
 
 	auth, err := r.getAuth(ctx)
 	if err != nil {
-		return errors.Wrap(err, "failed to get git credentials")
+		return fmt.Errorf("failed to get git credentials: %w", err)
 	}
 
 	refs, err := remote.List(&gogit.ListOptions{
 		Auth: auth,
 	})
 	if err != nil {
-		return errors.Wrap(err, "failed to list remote refs")
+		return fmt.Errorf("failed to list remote refs: %w", err)
 	}
 
 	// Find the HEAD reference
@@ -224,7 +224,7 @@ func (r *Repo) setupRemoteHead(ctx context.Context, repo *gogit.Repository) erro
 	)
 
 	if err := repo.Storer.SetReference(originHeadRef); err != nil {
-		return errors.Wrap(err, "failed to set refs/remotes/origin/HEAD")
+		return fmt.Errorf("failed to set refs/remotes/origin/HEAD: %w", err)
 	}
 
 	log.Debug().
@@ -264,12 +264,12 @@ func (r *Repo) GetRemoteHead(ctx context.Context) (string, error) {
 	// query the remote to find the default branch
 	remote, err := repo.Remote("origin")
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get remote 'origin'")
+		return "", fmt.Errorf("failed to get remote 'origin': %w", err)
 	}
 
 	auth, err := r.getAuth(ctx)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get git credentials")
+		return "", fmt.Errorf("failed to get git credentials: %w", err)
 	}
 
 	// List remote refs to find HEAD
@@ -277,7 +277,7 @@ func (r *Repo) GetRemoteHead(ctx context.Context) (string, error) {
 		Auth: auth,
 	})
 	if err != nil {
-		return "", errors.Wrap(err, "failed to list remote refs")
+		return "", fmt.Errorf("failed to list remote refs: %w", err)
 	}
 
 	// Find the HEAD ref
@@ -301,7 +301,7 @@ func (r *Repo) GetCurrentBranch() (string, error) {
 	// Get the HEAD reference
 	head, err := repo.Head()
 	if err != nil {
-		return "", errors.Wrap(err, "failed to determine which branch HEAD points to")
+		return "", fmt.Errorf("failed to determine which branch HEAD points to: %w", err)
 	}
 
 	// Extract branch name from reference (e.g., refs/heads/main -> main)
@@ -327,7 +327,7 @@ func (r *Repo) Checkout(branchName string) error {
 	// Get the worktree
 	worktree, err := repo.Worktree()
 	if err != nil {
-		return errors.Wrap(err, "failed to get worktree")
+		return fmt.Errorf("failed to get worktree: %w", err)
 	}
 
 	// Checkout the branch
@@ -337,7 +337,7 @@ func (r *Repo) Checkout(branchName string) error {
 	}
 
 	if err := worktree.Checkout(checkoutOpts); err != nil {
-		return errors.Wrapf(err, "failed to checkout branch %s", branchName)
+		return fmt.Errorf("failed to checkout branch %s: %w", branchName, err)
 	}
 
 	log.Debug().
@@ -364,7 +364,7 @@ func (r *Repo) Update(ctx context.Context) error {
 	auth, err := r.getAuth(ctx)
 	if err != nil {
 		repoFetchFailed.Inc()
-		return errors.Wrap(err, "failed to get git credentials")
+		return fmt.Errorf("failed to get git credentials: %w", err)
 	}
 
 	// Fetch latest changes from remote
@@ -383,14 +383,14 @@ func (r *Repo) Update(ctx context.Context) error {
 	if err := repo.FetchContext(ctx, fetchOpts); err != nil && !errors.Is(err, gogit.NoErrAlreadyUpToDate) {
 		repoFetchFailed.Inc()
 		log.Error().Err(err).Msgf("failed to fetch branch %s", r.BranchName)
-		return errors.Wrapf(err, "failed to fetch branch %s", r.BranchName)
+		return fmt.Errorf("failed to fetch branch %s: %w", r.BranchName, err)
 	}
 
 	// Get the worktree
 	worktree, err := repo.Worktree()
 	if err != nil {
 		repoFetchFailed.Inc()
-		return errors.Wrap(err, "failed to get worktree")
+		return fmt.Errorf("failed to get worktree: %w", err)
 	}
 
 	// Get the reference to origin/branch
@@ -399,7 +399,7 @@ func (r *Repo) Update(ctx context.Context) error {
 	if err != nil {
 		repoFetchFailed.Inc()
 		log.Error().Err(err).Msgf("failed to get reference to %s", remoteBranch)
-		return errors.Wrapf(err, "failed to get reference to %s", remoteBranch)
+		return fmt.Errorf("failed to get reference to %s: %w", remoteBranch, err)
 	}
 
 	// Reset to match remote branch (hard reset)
@@ -411,7 +411,7 @@ func (r *Repo) Update(ctx context.Context) error {
 	if err := worktree.Reset(resetOpts); err != nil {
 		repoFetchFailed.Inc()
 		log.Error().Err(err).Msgf("failed to reset to origin/%s", r.BranchName)
-		return errors.Wrapf(err, "failed to reset to origin/%s", r.BranchName)
+		return fmt.Errorf("failed to reset to origin/%s: %w", r.BranchName, err)
 	}
 
 	repoFetchSuccess.Inc()
@@ -444,7 +444,7 @@ func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 	headRef, err := repo.Head()
 	if err != nil {
 		log.Error().Err(err).Msg("failed to get HEAD")
-		return nil, errors.Wrap(err, "failed to get HEAD")
+		return nil, fmt.Errorf("failed to get HEAD: %w", err)
 	}
 
 	// Get origin/<branch> commit
@@ -452,36 +452,36 @@ func (r *Repo) GetListOfChangedFiles(ctx context.Context) ([]string, error) {
 	baseRef, err := repo.Reference(plumbing.ReferenceName(remoteBranchRef), true)
 	if err != nil {
 		log.Error().Err(err).Str("ref", remoteBranchRef).Msg("failed to get base branch reference")
-		return nil, errors.Wrapf(err, "failed to get reference %s", remoteBranchRef)
+		return nil, fmt.Errorf("failed to get reference %s: %w", remoteBranchRef, err)
 	}
 
 	// Get commit objects
 	headCommit, err := repo.CommitObject(headRef.Hash())
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get HEAD commit")
+		return nil, fmt.Errorf("failed to get HEAD commit: %w", err)
 	}
 
 	baseCommit, err := repo.CommitObject(baseRef.Hash())
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get base commit")
+		return nil, fmt.Errorf("failed to get base commit: %w", err)
 	}
 
 	// Get trees
 	headTree, err := headCommit.Tree()
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get HEAD tree")
+		return nil, fmt.Errorf("failed to get HEAD tree: %w", err)
 	}
 
 	baseTree, err := baseCommit.Tree()
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get base tree")
+		return nil, fmt.Errorf("failed to get base tree: %w", err)
 	}
 
 	// Calculate diff
 	changes, err := baseTree.Diff(headTree)
 	if err != nil {
 		log.Error().Err(err).Msg("unable to diff branches")
-		return nil, errors.Wrap(err, "failed to diff trees")
+		return nil, fmt.Errorf("failed to diff trees: %w", err)
 	}
 
 	// Extract file paths
@@ -509,7 +509,7 @@ func (r *Repo) GetCurrentCommitSHA() (string, error) {
 	// Get the HEAD reference
 	head, err := repo.Head()
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get current commit SHA")
+		return "", fmt.Errorf("failed to get current commit SHA: %w", err)
 	}
 
 	// Return full SHA for better traceability and zero collision risk
@@ -547,7 +547,7 @@ func (r *Repo) CreateTempBranch(ctx context.Context, prIdentifier, commitSHA str
 	// Get current HEAD
 	headRef, err := repo.Head()
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get HEAD")
+		return "", fmt.Errorf("failed to get HEAD: %w", err)
 	}
 
 	// Create new branch reference
@@ -555,13 +555,13 @@ func (r *Repo) CreateTempBranch(ctx context.Context, prIdentifier, commitSHA str
 	ref := plumbing.NewHashReference(branchRef, headRef.Hash())
 	if err := repo.Storer.SetReference(ref); err != nil {
 		log.Error().Err(err).Msgf("failed to create temp branch reference")
-		return "", errors.Wrapf(err, "failed to create branch %s", tempBranch)
+		return "", fmt.Errorf("failed to create branch %s: %w", tempBranch, err)
 	}
 
 	// Checkout the new branch
 	worktree, err := repo.Worktree()
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get worktree")
+		return "", fmt.Errorf("failed to get worktree: %w", err)
 	}
 
 	checkoutOpts := &gogit.CheckoutOptions{
@@ -569,7 +569,7 @@ func (r *Repo) CreateTempBranch(ctx context.Context, prIdentifier, commitSHA str
 	}
 	if err := worktree.Checkout(checkoutOpts); err != nil {
 		log.Error().Err(err).Msg("failed to checkout temp branch")
-		return "", errors.Wrapf(err, "failed to checkout branch %s", tempBranch)
+		return "", fmt.Errorf("failed to checkout branch %s: %w", tempBranch, err)
 	}
 
 	log.Debug().
@@ -599,16 +599,16 @@ func (r *Repo) RemoveTempBranch(ctx context.Context, tempBranch string) error {
 	branchRef := plumbing.NewBranchReferenceName(tempBranch)
 	head, err := repo.Storer.Reference(plumbing.HEAD)
 	if err != nil {
-		return errors.Wrap(err, "failed to read HEAD")
+		return fmt.Errorf("failed to read HEAD: %w", err)
 	}
 	if head.Type() == plumbing.SymbolicReference && head.Target() == branchRef {
 		if err := r.detachHead(); err != nil {
-			return errors.Wrap(err, "failed to detach HEAD")
+			return fmt.Errorf("failed to detach HEAD: %w", err)
 		}
 	}
 
 	if err := repo.Storer.RemoveReference(branchRef); err != nil {
-		return errors.Wrapf(err, "failed to delete temp branch %s", tempBranch)
+		return fmt.Errorf("failed to delete temp branch %s: %w", tempBranch, err)
 	}
 
 	log.Debug().
@@ -684,7 +684,7 @@ func (r *Repo) detachHead() error {
 	}
 	head, err := repo.Head()
 	if err != nil {
-		return errors.Wrap(err, "failed to resolve HEAD")
+		return fmt.Errorf("failed to resolve HEAD: %w", err)
 	}
 	return repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, head.Hash()))
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	client "github.com/zapier/kubechecks/pkg/kubernetes"
 	"github.com/zapier/kubechecks/pkg/vcs/github_client"
@@ -60,7 +59,7 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 		err = fmt.Errorf("unknown vcs-type: %q", cfg.VcsType)
 	}
 	if err != nil {
-		return ctr, errors.Wrap(err, "failed to create vcs client")
+		return ctr, fmt.Errorf("failed to create vcs client: %w", err)
 	}
 
 	// Route git-over-HTTPS credentials (used to clone policy and schema repositories)
@@ -69,13 +68,13 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 	cfg.GitCreds = ctr.VcsClient.GitCredentials
 	ctr.Config = cfg
 	if ctr.RepoManager, err = git.NewRepoManager(cfg); err != nil {
-		return ctr, errors.Wrap(err, "failed to create repo manager")
+		return ctr, fmt.Errorf("failed to create repo manager: %w", err)
 	}
 
 	// Initialize archive manager for VCS archive downloads
 	log.Info().Msg("initializing archive manager for VCS archive downloads")
 	if ctr.ArchiveManager, err = archive.NewManager(cfg, ctr.VcsClient); err != nil {
-		return ctr, errors.Wrap(err, "failed to create archive manager")
+		return ctr, fmt.Errorf("failed to create archive manager: %w", err)
 	}
 
 	var kubeClient client.Interface
@@ -88,7 +87,7 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 			ClusterType:          cfg.KubernetesType,
 		})
 		if err != nil {
-			return ctr, errors.Wrap(err, "failed to create kube client")
+			return ctr, fmt.Errorf("failed to create kube client: %w", err)
 		}
 	case client.ClusterTypeEKS:
 		kubeClient, err = client.New(&client.NewClientInput{
@@ -98,13 +97,13 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 			client.EKSClientOption(ctx, cfg.KubernetesClusterID),
 		)
 		if err != nil {
-			return ctr, errors.Wrap(err, "failed to create kube client")
+			return ctr, fmt.Errorf("failed to create kube client: %w", err)
 		}
 	}
 	ctr.KubeClientSet = kubeClient
 	// create argo client
 	if ctr.ArgoClient, err = argo_client.NewArgoClient(cfg, kubeClient); err != nil {
-		return ctr, errors.Wrap(err, "failed to create argo client")
+		return ctr, fmt.Errorf("failed to create argo client: %w", err)
 	}
 
 	// create vcs to argo map
@@ -113,11 +112,11 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 
 	if cfg.MonitorAllApplications {
 		if err = buildAppsMap(ctx, ctr.ArgoClient, ctr.VcsToArgoMap); err != nil {
-			return ctr, errors.Wrap(err, "failed to build apps map")
+			return ctr, fmt.Errorf("failed to build apps map: %w", err)
 		}
 
 		if err = buildAppSetsMap(ctx, ctr.ArgoClient, ctr.VcsToArgoMap); err != nil {
-			return ctr, errors.Wrap(err, "failed to build appsets map")
+			return ctr, fmt.Errorf("failed to build appsets map: %w", err)
 		}
 	}
 
@@ -127,7 +126,7 @@ func New(ctx context.Context, cfg config.ServerConfig) (Container, error) {
 func buildAppsMap(ctx context.Context, argoClient *argo_client.ArgoClient, result appdir.VcsToArgoMap) error {
 	apps, err := argoClient.GetApplications(ctx)
 	if err != nil {
-		return errors.Wrap(err, "failed to list applications")
+		return fmt.Errorf("failed to list applications: %w", err)
 	}
 	for _, app := range apps.Items {
 		result.AddApp(&app)
@@ -138,7 +137,7 @@ func buildAppsMap(ctx context.Context, argoClient *argo_client.ArgoClient, resul
 func buildAppSetsMap(ctx context.Context, argoClient *argo_client.ArgoClient, result appdir.VcsToArgoMap) error {
 	appSets, err := argoClient.GetApplicationSets(ctx)
 	if err != nil {
-		return errors.Wrap(err, "failed to list application sets")
+		return fmt.Errorf("failed to list application sets: %w", err)
 	}
 	for _, appSet := range appSets.Items {
 		result.AddAppSet(&appSet)

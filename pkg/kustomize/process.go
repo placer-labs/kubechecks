@@ -1,6 +1,7 @@
 package kustomize
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -8,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"sigs.k8s.io/kustomize/api/types"
 	"sigs.k8s.io/kustomize/kyaml/yaml"
@@ -31,7 +31,7 @@ func ProcessKustomizationFile(sourceFS fs.FS, relKustomizationPath string) (file
 
 	files, dirs, err = proc.processDir(sourceFS, dirName)
 	if err != nil {
-		return nil, nil, errors.Wrapf(err, "failed to process kustomize file %q", relKustomizationPath)
+		return nil, nil, fmt.Errorf("failed to process kustomize file %q: %w", relKustomizationPath, err)
 	}
 
 	return files, dirs, nil
@@ -59,17 +59,17 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 			return nil, []string{relBase}, nil // No kustomization.yaml in this directory, the dir is the important thing
 		}
 
-		return nil, nil, errors.Wrapf(err, "failed to open file %q", absKustPath)
+		return nil, nil, fmt.Errorf("failed to open file %q: %w", absKustPath, err)
 	}
 
 	content, err := io.ReadAll(file)
 	if err != nil {
-		return nil, nil, errors.Wrapf(err, "failed to read file kustomization.yam")
+		return nil, nil, fmt.Errorf("failed to read file kustomization.yam: %w", err)
 	}
 
 	var kust types.Kustomization
 	if err := yaml.Unmarshal(content, &kust); err != nil {
-		return nil, nil, errors.Wrapf(err, "failed to parse %q", absKustPath)
+		return nil, nil, fmt.Errorf("failed to parse %q: %w", absKustPath, err)
 	}
 
 	// collect all the possible files and directories that kustomize can contain
@@ -117,11 +117,11 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 	for _, fileOrDirectory := range filesOrDirectories {
 		file, err := sourceFS.Open(fileOrDirectory)
 		if err != nil {
-			return nil, nil, errors.Wrapf(err, "failed to stat %s", fileOrDirectory)
+			return nil, nil, fmt.Errorf("failed to stat %s: %w", fileOrDirectory, err)
 		}
 
 		if stat, err := file.Stat(); err != nil {
-			return nil, nil, errors.Wrapf(err, "failed to stat %s", fileOrDirectory)
+			return nil, nil, fmt.Errorf("failed to stat %s: %w", fileOrDirectory, err)
 		} else if stat.IsDir() {
 			directories = append(directories, fileOrDirectory)
 		} else {
@@ -136,7 +136,7 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 	for _, relResource := range directories {
 		subFiles, subDirs, err := p.processDir(sourceFS, relResource)
 		if err != nil {
-			return nil, nil, errors.Wrapf(err, "failed to process %q", relResource)
+			return nil, nil, fmt.Errorf("failed to process %q: %w", relResource, err)
 		}
 		allFiles = append(allFiles, subFiles...)
 		allDirs = append(allDirs, subDirs...)

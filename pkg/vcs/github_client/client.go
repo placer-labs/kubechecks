@@ -2,6 +2,7 @@ package github_client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	giturls "github.com/chainguard-dev/git-urls"
 	"github.com/google/go-github/v93/github"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/shurcooL/githubv4"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -72,14 +72,14 @@ func newAPIClients(cfg config.ServerConfig, httpClient *http.Client) (*github.Cl
 	if cfg.VcsBaseUrl == "" || cfg.VcsUploadUrl == "" {
 		rest, err := github.NewClient(github.WithHTTPClient(httpClient))
 		if err != nil {
-			return nil, nil, errors.Wrap(err, "failed to create github client")
+			return nil, nil, fmt.Errorf("failed to create github client: %w", err)
 		}
 		return rest, githubv4.NewClient(httpClient), nil
 	}
 
 	rest, err := github.NewClient(github.WithHTTPClient(httpClient), github.WithEnterpriseURLs(cfg.VcsBaseUrl, cfg.VcsUploadUrl))
 	if err != nil {
-		return nil, nil, errors.Wrap(err, "failed to create github enterprise client")
+		return nil, nil, fmt.Errorf("failed to create github enterprise client: %w", err)
 	}
 	return rest, githubv4.NewEnterpriseClient(graphqlURL(rest.BaseURL()), httpClient), nil
 }
@@ -107,7 +107,7 @@ func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 
 	githubClient, appTransport, err := createHttpClient(cfg)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to create github http client")
+		return nil, fmt.Errorf("failed to create github http client: %w", err)
 	}
 
 	googleClient, shurcoolClient, err = newAPIClients(cfg, githubClient)
@@ -169,7 +169,7 @@ func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 func appBotLogin(ctx context.Context, cfg config.ServerConfig) (string, error) {
 	appsTransport, err := ghinstallation.NewAppsTransport(otelhttp.NewTransport(http.DefaultTransport), cfg.GithubAppID, []byte(cfg.GithubPrivateKey))
 	if err != nil {
-		return "", errors.Wrap(err, "failed to create github app jwt transport")
+		return "", fmt.Errorf("failed to create github app jwt transport: %w", err)
 	}
 
 	opts := []github.ClientOptionsFunc{github.WithTransport(appsTransport)}
@@ -178,12 +178,12 @@ func appBotLogin(ctx context.Context, cfg config.ServerConfig) (string, error) {
 	}
 	appsClient, err := github.NewClient(opts...)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to create github apps client")
+		return "", fmt.Errorf("failed to create github apps client: %w", err)
 	}
 
 	app, _, err := appsClient.Apps.Get(ctx, "")
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get github app")
+		return "", fmt.Errorf("failed to get github app: %w", err)
 	}
 	if app.GetSlug() == "" {
 		return "", errors.New("github app has no slug")
@@ -203,12 +203,12 @@ func createHttpClient(cfg config.ServerConfig) (*http.Client, *ghinstallation.Tr
 			otelhttp.NewTransport(http.DefaultTransport), cfg.GithubAppID, cfg.GithubInstallationID, []byte(cfg.GithubPrivateKey),
 		)
 		if err != nil {
-			return nil, nil, errors.Wrap(err, "failed to create github app transport")
+			return nil, nil, fmt.Errorf("failed to create github app transport: %w", err)
 		}
 		if cfg.VcsBaseUrl != "" && cfg.VcsUploadUrl != "" {
 			enterprise, err := github.NewClient(github.WithEnterpriseURLs(cfg.VcsBaseUrl, cfg.VcsUploadUrl))
 			if err != nil {
-				return nil, nil, errors.Wrap(err, "failed to parse github enterprise urls")
+				return nil, nil, fmt.Errorf("failed to parse github enterprise urls: %w", err)
 			}
 			appTransport.BaseURL = strings.TrimSuffix(enterprise.BaseURL(), "/")
 		}
@@ -229,7 +229,7 @@ func createHttpClient(cfg config.ServerConfig) (*http.Client, *ghinstallation.Tr
 		}}, nil, nil
 	}
 
-	return nil, nil, errors.New("Either GitHub token or GitHub App credentials (App ID, Installation ID, Private Key) must be set")
+	return nil, nil, errors.New("either GitHub token or GitHub App credentials (App ID, Installation ID, Private Key) must be set")
 }
 
 func (c *Client) Username() string { return c.username }
@@ -254,7 +254,7 @@ func (c *Client) gitToken(ctx context.Context) (string, error) {
 	if c.appTokenSource != nil {
 		t, err := c.appTokenSource.Token(ctx)
 		if err != nil {
-			return "", errors.Wrap(err, "failed to fetch GitHub App installation token")
+			return "", fmt.Errorf("failed to fetch GitHub App installation token: %w", err)
 		}
 		return t, nil
 	}
@@ -340,7 +340,7 @@ func (c *Client) buildRepoFromComment(context context.Context, comment *github.I
 	defer cancel()
 	pr, err := c.getPullRequest(ctx, owner, repoName, prNumber)
 	if err != nil {
-		return nilPr, errors.Wrap(err, "failed to get pull request")
+		return nilPr, fmt.Errorf("failed to get pull request: %w", err)
 	}
 	if c.rejectFork(pr) {
 		return nilPr, vcs.ErrInvalidType
@@ -394,7 +394,7 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 
 	for file, err := range c.googleClient.PullRequests.ListFilesIter(ctx, pr.Owner, pr.Name, pr.CheckID, &github.ListOptions{PerPage: 100}) {
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to list PR files")
+			return nil, fmt.Errorf("failed to list PR files: %w", err)
 		}
 		if file.GetFilename() != "" {
 			allFiles = append(allFiles, file.GetFilename())
@@ -404,7 +404,7 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 	if len(allFiles) >= maxListedPullRequestFiles {
 		ghPR, err := c.getPullRequest(ctx, pr.Owner, pr.Name, pr.CheckID)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get PR changed file count")
+			return nil, fmt.Errorf("failed to get PR changed file count: %w", err)
 		}
 		if ghPR.GetChangedFiles() > len(allFiles) {
 			return nil, fmt.Errorf("PR changes %d files but GitHub only lists the first %d", ghPR.GetChangedFiles(), len(allFiles))

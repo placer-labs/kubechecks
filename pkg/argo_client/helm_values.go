@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
@@ -35,7 +34,7 @@ func copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir string, source
 	pattern := filepath.Join(srcAppPath, valueFile)
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
-		return errors.Wrapf(err, "failed to expand glob %q", valueFile)
+		return fmt.Errorf("failed to expand glob %q: %w", valueFile, err)
 	}
 
 	if len(matches) == 0 {
@@ -50,17 +49,17 @@ func copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir string, source
 
 	resolvedRepoRoot, err := resolveExisting(repoRoot)
 	if err != nil {
-		return errors.Wrap(err, "failed to resolve repo root")
+		return fmt.Errorf("failed to resolve repo root: %w", err)
 	}
 	absDestDir, err := absClean(destDir)
 	if err != nil {
-		return errors.Wrap(err, "failed to resolve package dir")
+		return fmt.Errorf("failed to resolve package dir: %w", err)
 	}
 
 	for _, match := range matches {
 		resolvedMatch, err := resolveExisting(match)
 		if err != nil {
-			return errors.Wrapf(err, "failed to resolve %q", match)
+			return fmt.Errorf("failed to resolve %q: %w", match, err)
 		}
 		if !isWithin(resolvedMatch, resolvedRepoRoot) {
 			return fmt.Errorf("globbed value file %q escapes repo root", match)
@@ -68,13 +67,13 @@ func copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir string, source
 
 		relFromAppPath, err := filepath.Rel(srcAppPath, match)
 		if err != nil {
-			return errors.Wrapf(err, "failed to compute relative path for %q", match)
+			return fmt.Errorf("failed to compute relative path for %q: %w", match, err)
 		}
 
 		dst := filepath.Join(destAppDir, relFromAppPath)
 		absDst, err := absClean(dst)
 		if err != nil {
-			return errors.Wrapf(err, "failed to resolve destination %q", dst)
+			return fmt.Errorf("failed to resolve destination %q: %w", dst, err)
 		}
 		if !isWithin(absDst, absDestDir) {
 			return fmt.Errorf("destination for %q escapes package dir", match)
@@ -82,7 +81,7 @@ func copyGlobValueFiles(repoRoot, destDir, srcAppPath, destAppDir string, source
 
 		if err := copyFile(match, dst); err != nil {
 			if !ignoreValuesFileCopyError(source, match, err) {
-				return errors.Wrapf(err, "failed to copy globbed value file %q", match)
+				return fmt.Errorf("failed to copy globbed value file %q: %w", match, err)
 			}
 		}
 	}

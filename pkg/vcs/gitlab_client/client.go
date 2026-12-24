@@ -3,6 +3,7 @@ package gitlab_client
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	giturls "github.com/chainguard-dev/git-urls"
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	gitlab "gitlab.com/gitlab-org/api/client-go"
 
@@ -62,12 +62,12 @@ func CreateGitlabClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 
 	c, err := gitlab.NewClient(gitlabToken, gitlabOptions...)
 	if err != nil {
-		return nil, errors.Wrapf(err, "could not create Gitlab client")
+		return nil, fmt.Errorf("could not create Gitlab client: %w", err)
 	}
 
 	user, _, err := c.Users.CurrentUser(gitlab.WithContext(ctx))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get current user")
+		return nil, fmt.Errorf("failed to get current user: %w", err)
 	}
 
 	client := &Client{
@@ -192,11 +192,11 @@ func parseRepoName(url string) (string, error) {
 func (c *Client) GetHookByUrl(ctx context.Context, repoName, webhookUrl string) (*vcs.WebHookConfig, error) {
 	pid, err := parseRepoName(repoName)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to parse repo url")
+		return nil, fmt.Errorf("failed to parse repo url: %w", err)
 	}
 	webhooks, _, err := c.c.Projects.ListProjectHooks(pid, nil, gitlab.WithContext(ctx))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to list project webhooks")
+		return nil, fmt.Errorf("failed to list project webhooks: %w", err)
 	}
 
 	for _, hook := range webhooks {
@@ -223,18 +223,19 @@ func (c *Client) GetHookByUrl(ctx context.Context, repoName, webhookUrl string) 
 func (c *Client) CreateHook(ctx context.Context, repoName, webhookUrl, webhookSecret string) error {
 	pid, err := parseRepoName(repoName)
 	if err != nil {
-		return errors.Wrap(err, "failed to parse repo name")
+		return fmt.Errorf("failed to parse repo name: %w", err)
 	}
 
-	_, glStatus, err := c.c.Projects.AddProjectHook(pid, &gitlab.AddProjectHookOptions{
+	_, _, err = c.c.Projects.AddProjectHook(pid, &gitlab.AddProjectHookOptions{
 		URL:                 new(webhookUrl),
 		MergeRequestsEvents: new(true),
 		NoteEvents:          new(true),
 		Token:               new(webhookSecret),
 	}, gitlab.WithContext(ctx))
 
-	if err != nil && glStatus.StatusCode < http.StatusOK || glStatus.StatusCode >= http.StatusMultipleChoices {
-		return errors.Wrap(err, "failed to create project webhook")
+	// The client returns an error for any non-2xx status.
+	if err != nil {
+		return fmt.Errorf("failed to create project webhook: %w", err)
 	}
 
 	return nil
@@ -251,17 +252,17 @@ func (c *Client) LoadHook(ctx context.Context, id string) (vcs.PullRequest, erro
 	repoPath := m[1]
 	mrNumber, err := strconv.ParseInt(m[2], 10, 32)
 	if err != nil {
-		return nilPr, errors.Wrap(err, "failed to parse merge request number")
+		return nilPr, fmt.Errorf("failed to parse merge request number: %w", err)
 	}
 
 	project, _, err := c.c.Projects.GetProject(repoPath, nil, gitlab.WithContext(ctx))
 	if err != nil {
-		return nilPr, errors.Wrapf(err, "failed to get project '%s'", repoPath)
+		return nilPr, fmt.Errorf("failed to get project '%s': %w", repoPath, err)
 	}
 
 	mergeRequest, _, err := c.c.MergeRequests.GetMergeRequest(repoPath, int64(mrNumber), nil, gitlab.WithContext(ctx))
 	if err != nil {
-		return nilPr, errors.Wrapf(err, "failed to get merge request '%d' in project '%s'", mrNumber, repoPath)
+		return nilPr, fmt.Errorf("failed to get merge request '%d' in project '%s': %w", mrNumber, repoPath, err)
 	}
 
 	return vcs.PullRequest{
@@ -391,7 +392,7 @@ func (c *Client) GetPullRequestFiles(ctx context.Context, pr vcs.PullRequest) ([
 	for {
 		diffs, resp, err := c.c.MergeRequests.ListMergeRequestDiffs(pr.FullName, int64(pr.CheckID), opts, gitlab.WithContext(ctx))
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to list MR diffs from GitLab")
+			return nil, fmt.Errorf("failed to list MR diffs from GitLab: %w", err)
 		}
 
 		for _, diff := range diffs {
@@ -504,7 +505,7 @@ retryLoop:
 	// We must resolve it to the SHA to detect when new commits are pushed
 	mergeRefSHA, err := c.resolveMergeRefToSHA(ctx, pr.FullName, mergeRef)
 	if err != nil {
-		return vcs.Archive{}, errors.Wrap(err, "failed to resolve merge ref to SHA")
+		return vcs.Archive{}, fmt.Errorf("failed to resolve merge ref to SHA: %w", err)
 	}
 
 	// URL-encode the project path (replace / with %2F)
@@ -719,7 +720,7 @@ func (c *Client) resolveMergeRefToSHA(ctx context.Context, projectPath, mergeRef
 
 	// All retries exhausted
 	if err != nil {
-		return "", errors.Wrapf(err, "failed to resolve merge ref %s to commit SHA after %d attempts", mergeRef, maxRetries+1)
+		return "", fmt.Errorf("failed to resolve merge ref %s to commit SHA after %d attempts: %w", mergeRef, maxRetries+1, err)
 	}
 	if commit == nil || commit.ID == "" {
 		return "", fmt.Errorf("resolved commit has empty ID for merge ref %s after %d attempts", mergeRef, maxRetries+1)

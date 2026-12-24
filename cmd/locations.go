@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -9,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
 	"github.com/zapier/kubechecks/pkg"
@@ -24,7 +25,7 @@ import (
 func processLocations(ctx context.Context, ctr container.Container, locations []string) error {
 	for index, location := range locations {
 		if newLocation, err := maybeCloneGitUrl(ctx, ctr.RepoManager, ctr.Config.RepoRefreshInterval, location, ctr.VcsClient.CloneUsername()); err != nil {
-			return errors.Wrapf(err, "failed to clone %q", location)
+			return fmt.Errorf("failed to clone %q: %w", location, err)
 		} else if newLocation != "" {
 			locations[index] = newLocation
 		}
@@ -58,13 +59,13 @@ func maybeCloneGitUrl(ctx context.Context, repoManager cloner, repoRefreshDurati
 
 	repoUrl, query, err := pkg.NormalizeRepoUrl(location)
 	if err != nil {
-		return "", errors.Wrapf(err, "invalid git url: %q", location)
+		return "", fmt.Errorf("invalid git url: %q: %w", location, err)
 	}
 	cloneUrl := repoUrl.CloneURL(vcsUsername)
 
 	repo, err := repoManager.Clone(ctx, cloneUrl, query.Get("branch"))
 	if err != nil {
-		return "", errors.Wrap(err, "failed to clone")
+		return "", fmt.Errorf("failed to clone: %w", err)
 	}
 
 	if repoRefreshDuration != 0 {

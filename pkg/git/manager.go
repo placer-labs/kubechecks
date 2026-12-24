@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
@@ -96,7 +95,7 @@ func NewPersistentRepoManager(cfg config.ServerConfig, persistentDir string) (*P
 
 	// Create persistent directory if it doesn't exist
 	if err := os.MkdirAll(persistentDir, 0o700); err != nil {
-		return nil, errors.Wrapf(err, "failed to create persistent repo directory %s", persistentDir)
+		return nil, fmt.Errorf("failed to create persistent repo directory %s: %w", persistentDir, err)
 	}
 
 	log.Info().
@@ -171,7 +170,7 @@ func (rm *PersistentRepoManager) acquireRepo(ctx context.Context, cloneURL, base
 			return pr, nil
 		}
 	}
-	return nil, errors.Errorf("repository %s was removed from the cache while cloning", cloneURL)
+	return nil, fmt.Errorf("repository %s was removed from the cache while cloning", cloneURL)
 }
 
 // checkoutForCheck brings the shared working copy to the latest of
@@ -183,7 +182,7 @@ func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *Persi
 	defer pr.mu.Unlock()
 
 	if err := rm.UpdateBaseBranch(ctx, pr, branchName); err != nil {
-		return nil, errors.Wrap(err, "failed to update base branch")
+		return nil, fmt.Errorf("failed to update base branch: %w", err)
 	}
 
 	prIdentifier := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -195,7 +194,7 @@ func (rm *PersistentRepoManager) checkoutForCheck(ctx context.Context, pr *Persi
 
 	tempBranch, err := pr.CreateTempBranch(ctx, prIdentifier, commitSHA)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to create temp branch")
+		return nil, fmt.Errorf("failed to create temp branch: %w", err)
 	}
 	return &Repo{
 		BranchName:     pr.BranchName,
@@ -255,7 +254,7 @@ func (rm *PersistentRepoManager) GetOrCloneRepo(ctx context.Context, cloneURL, b
 		// This avoids issues with execGitCommand trying to chdir to non-existent directory
 		if err := repo.Clone(ctx); err != nil {
 			repoCloneFailed.Inc()
-			return nil, errors.Wrap(err, "failed to clone repository to persistent cache")
+			return nil, fmt.Errorf("failed to clone repository to persistent cache: %w", err)
 		}
 		repoCloneSuccess.Inc()
 
@@ -266,7 +265,7 @@ func (rm *PersistentRepoManager) GetOrCloneRepo(ctx context.Context, cloneURL, b
 			if removeErr := os.RemoveAll(tempDir); removeErr != nil {
 				log.Warn().Err(removeErr).Str("dir", tempDir).Msg("failed to remove temp directory after rename failure")
 			}
-			return nil, errors.Wrapf(err, "failed to move repository from %s to %s", tempDir, repoDir)
+			return nil, fmt.Errorf("failed to move repository from %s to %s: %w", tempDir, repoDir, err)
 		}
 		repo.Directory = repoDir
 
@@ -322,14 +321,14 @@ func (rm *PersistentRepoManager) UpdateBaseBranch(ctx context.Context, pr *Persi
 			Msg("switching base branch")
 
 		if err := pr.detachHead(); err != nil {
-			return errors.Wrapf(err, "failed to switch to branch %s", baseBranch)
+			return fmt.Errorf("failed to switch to branch %s: %w", baseBranch, err)
 		}
 		pr.BranchName = baseBranch
 	}
 
 	// Pull latest changes
 	if err := pr.Update(ctx); err != nil {
-		return errors.Wrap(err, "failed to update base branch")
+		return fmt.Errorf("failed to update base branch: %w", err)
 	}
 
 	pr.baseBranch = baseBranch
@@ -397,7 +396,7 @@ func (rm *EphemeralRepoManager) Clone(ctx context.Context, cloneUrl, branchName 
 	repo := New(rm.cfg, cloneUrl, branchName)
 
 	if err := repo.Clone(ctx); err != nil {
-		return nil, errors.Wrap(err, "failed to clone repository")
+		return nil, fmt.Errorf("failed to clone repository: %w", err)
 	}
 
 	rm.lock.Lock()
