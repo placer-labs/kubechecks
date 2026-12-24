@@ -2,6 +2,7 @@ package argo_client
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,9 @@ import (
 	"github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/kustomize/api/krusty"
+	"sigs.k8s.io/kustomize/api/types"
+	"sigs.k8s.io/kustomize/kyaml/filesys"
 
 	"github.com/zapier/kubechecks/pkg/git"
 )
@@ -367,4 +371,86 @@ helmCharts:
 	dir, err := f.pack(t, v1alpha1.ApplicationSource{Path: "app"}, nil)
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(dir, "charts/redis-17.0.0/redis/Chart.yaml"))
+}
+
+// kustomize resolves a directory through its symlinks before reading it, so a
+// base reached through a linked directory finds its own "../" references next
+// to the link's target, not next to the link. The package has to render the
+// same way, so build both with kustomize and compare.
+func TestPackageAppKustomizeBaseThroughDirSymlink(t *testing.T) {
+	f := newPackagingFixture(t)
+	writeTree(t, f.repo.Directory, map[string]string{
+		"apps/foo/overlay/kustomization.yaml": "resources:\n- ../base\n",
+		"shared/base/kustomization.yaml":      "resources:\n- ../common\npatches:\n- path: ../patches/label.yaml\n",
+		"shared/common/kustomization.yaml":    "resources:\n- cm.yaml\n",
+		"shared/common/cm.yaml":               "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: common\n",
+		"shared/patches/label.yaml":           "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: common\n  labels:\n    patched: \"yes\"\n",
+	})
+	symlink(t, f.repo.Directory, "../../shared/base", "apps/foo/base")
+
+	want := kustomizeBuild(t, filepath.Join(f.repo.Directory, "apps/foo/overlay"))
+	require.Contains(t, want, "patched")
+
+	dir, err := f.pack(t, v1alpha1.ApplicationSource{Path: "apps/foo/overlay"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, want, kustomizeBuild(t, filepath.Join(dir, "apps/foo/overlay")))
+}
+
+// kustomizeBuild runs kustomize build on path, with --load-restrictor
+// LoadRestrictionsNone (a common Argo CD buildOption) so the test can use a
+// patch file from outside the base directory.
+// When a linked base's "../" path would be packaged over a different file,
+// packaging fails instead of rendering the wrong one.
+func TestPackageAppKustomizeSymlinkConflict(t *testing.T) {
+	f := newPackagingFixture(t)
+	writeTree(t, f.repo.Directory, map[string]string{
+		"app/kustomization.yaml":         "resources:\n- base\npatches:\n- path: patch.yaml\n",
+		"app/patch.yaml":                 "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n  labels:\n    from: app\n",
+		"shared/base/kustomization.yaml": "resources:\n- cm.yaml\npatches:\n- path: ../patch.yaml\n",
+		"shared/base/cm.yaml":            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n",
+		"shared/patch.yaml":              "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n  labels:\n    from: shared\n",
+	})
+	symlink(t, f.repo.Directory, "../shared/base", "app/base")
+
+	_, err := f.pack(t, v1alpha1.ApplicationSource{Path: "app"}, nil)
+	require.ErrorIs(t, err, errPackageConflict)
+
+	// a file the kustomization does not use is replaced, as kustomize never
+	// reads it
+	writeTree(t, f.repo.Directory, map[string]string{"app/kustomization.yaml": "resources:\n- base\n"})
+	want := kustomizeBuild(t, filepath.Join(f.repo.Directory, "app"))
+	require.Contains(t, want, "from: shared")
+	dir, err := f.pack(t, v1alpha1.ApplicationSource{Path: "app"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, want, kustomizeBuild(t, filepath.Join(dir, "app")))
+}
+
+// Two different directories that linked bases would put at the same package
+// path are a conflict, not merged.
+func TestPackageAppKustomizeSymlinkDirConflict(t *testing.T) {
+	f := newPackagingFixture(t)
+	base := "configMapGenerator:\n- name: %s\n  files:\n  - ../config\n"
+	writeTree(t, f.repo.Directory, map[string]string{
+		"app/kustomization.yaml":           "resources:\n- base1\n- base2\n",
+		"shared/a/base/kustomization.yaml": fmt.Sprintf(base, "a"),
+		"shared/a/config/x.txt":            "x",
+		"other/b/base/kustomization.yaml":  fmt.Sprintf(base, "b"),
+		"other/b/config/y.txt":             "y",
+	})
+	symlink(t, f.repo.Directory, "../shared/a/base", "app/base1")
+	symlink(t, f.repo.Directory, "../other/b/base", "app/base2")
+
+	_, err := f.pack(t, v1alpha1.ApplicationSource{Path: "app"}, nil)
+	require.ErrorIs(t, err, errPackageConflict)
+}
+
+func kustomizeBuild(t *testing.T, path string) string {
+	t.Helper()
+	opts := krusty.MakeDefaultOptions()
+	opts.LoadRestrictions = types.LoadRestrictionsNone
+	resources, err := krusty.MakeKustomizer(opts).Run(filesys.MakeFsOnDisk(), path)
+	require.NoError(t, err)
+	out, err := resources.AsYaml()
+	require.NoError(t, err)
+	return string(out)
 }
