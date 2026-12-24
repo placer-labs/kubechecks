@@ -183,3 +183,19 @@ func TestExtractHelmValuesLeavesOutSecrets(t *testing.T) {
 	assert.Contains(t, got, "# Values file: app/secret-values.yaml (left out: it defines a Secret)")
 	assert.Contains(t, got, "replicas: 3")
 }
+
+// A symlink out of the repo is not followed into the prompt.
+func TestRepoFilesDontFollowSymlinksOut(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(outside, []byte("outside-secret"), 0o600))
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "app"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "app", "values.yaml")))
+	repo := &git.Repo{Directory: dir}
+
+	assert.NotContains(t, buildChangedFilesContent(checks.Request{Repo: repo, ChangedFiles: []string{"app/values.yaml"}}), "outside-secret")
+	app := v1alpha1.Application{Spec: v1alpha1.ApplicationSpec{Source: &v1alpha1.ApplicationSource{
+		Path: "app", Helm: &v1alpha1.ApplicationSourceHelm{ValueFiles: []string{"values.yaml"}},
+	}}}
+	assert.NotContains(t, extractHelmValues(checks.Request{App: app, Repo: repo}), "outside-secret")
+}

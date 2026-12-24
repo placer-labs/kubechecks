@@ -368,7 +368,7 @@ func extractHelmValues(request checks.Request) string {
 					continue
 				}
 			}
-			data, err := os.ReadFile(filePath)
+			data, err := readInRepo(repoDir, filepath.Join(src.Path, vf))
 			if err != nil {
 				// some app doesn't have values-<clusterName>.yaml and will error here, dont bother print them.
 				continue
@@ -421,7 +421,7 @@ func buildChangedFilesContent(request checks.Request) string {
 			log.Warn().Str("file", f).Msg("skipping file with path outside repo directory")
 			continue
 		}
-		data, err := os.ReadFile(filePath)
+		data, err := readInRepo(repoDir, f)
 		if err != nil {
 			continue
 		}
@@ -476,4 +476,15 @@ func inlineContext(renderedDiff string, yamlManifests []string) (string, string)
 		diff = "Only CRDs or Secrets changed; their diff is left out."
 	}
 	return diff, strings.Join(tools.FilterManifests(yamlManifests), "\n---\n")
+}
+
+// readInRepo reads a file by its path in the repo. It refuses paths that
+// leave the repo, including through a symlink the PR adds.
+func readInRepo(repoDir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(repoDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.ReadFile(filepath.Clean(name))
 }
