@@ -6,6 +6,7 @@ on:
       - '.tool-versions'
       - 'Makefile'
       - 'Dockerfile'
+      - 'hacks/govulncheck.sh'
       - '*/**.go'
       - '*.go'
       - 'go.mod'
