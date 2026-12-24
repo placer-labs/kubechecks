@@ -2,7 +2,11 @@ name: helm ci
 on:
   pull_request:
     paths:
-      - '.github/workflows/on_pull_request_helm.yaml'
+      - '.github/workflows/on_pull-request_helm.yaml'
+      - '.github/ct.yaml'
+      - '.github/helm-unittest.sh'
+      - '.github/kubeconform.sh'
+      - '.tool-versions'
       - 'Makefile'
       - 'charts/**'
 
@@ -22,6 +26,8 @@ jobs:
 
       - name: Parse tool versions
         uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
+        with:
+          postfix: _tool_version
 
       # Pinned: without a version the action looks up the latest release and,
       # when that lookup fails, silently installs Helm 3, which rejects the
@@ -46,7 +52,7 @@ jobs:
       # matches the one a developer gets from `mise install`.
       - name: Set up kubeconform
         run: |
-          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM}/kubeconform-linux-amd64.tar.gz" \
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_TOOL_VERSION}/kubeconform-linux-amd64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin kubeconform
           kubeconform -v
 
