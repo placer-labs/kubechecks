@@ -296,7 +296,7 @@ func TestIsAppNamespaceAllowed(t *testing.T) {
 
 	for testName, test := range tests {
 		t.Run(testName, func(t *testing.T) {
-			actual := isAppNamespaceAllowed(test.meta, test.cfg)
+			actual := isAppNamespaceAllowed(test.meta.Namespace, test.cfg)
 			assert.Equal(t, test.expected, actual)
 		})
 	}
