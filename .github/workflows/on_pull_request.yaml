@@ -166,8 +166,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Parse tool versions
+        uses: wistia/parse-tool-versions@32f568a4ffd4bfa7720ebf93f171597d1ebc979a # v2.1.1
+        with:
+          postfix: _tool_version
+
       - name: Set up Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v${{ env.HELM_TOOL_VERSION }}
 
       - name: Login to GHCR
         env:
