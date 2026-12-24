@@ -1,0 +1,6 @@
+# actionlint 1.7.12 predates the ubuntu-26.04 hosted runner and rejects the
+# label as unknown (https://github.com/rhysd/actionlint/issues/682). Listing it
+# here only tells actionlint the label exists; drop it once a release knows it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
