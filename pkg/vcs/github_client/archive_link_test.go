@@ -220,8 +220,8 @@ func TestArchiveLinkRefusedAppToken(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, statusErr.StatusCode)
 }
 
-// A relative Location is resolved against the API host; no link at all is
-// an error, not an empty URL.
+// A relative Location is resolved against the API host and gets the token;
+// no link at all is a permanent error, not an empty URL.
 func TestArchiveLinkRelativeOrMissingLocation(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v3/repos/org/repo/zipball/relative", func(w http.ResponseWriter, _ *http.Request) {
@@ -241,7 +241,10 @@ func TestArchiveLinkRelativeOrMissingLocation(t *testing.T) {
 	link, err := c.archiveLink(t.Context(), "org", "repo", "relative")
 	require.NoError(t, err)
 	assert.Equal(t, srv.URL+"/_codeload/org/repo/zip/relative?token=sig", link.URL)
+	// Same host as the API (GHE without subdomain isolation): the token goes
+	// along, as it would on a followed redirect.
+	assert.Equal(t, map[string]string{"Authorization": "Bearer t"}, link.Headers)
 
 	_, err = c.archiveLink(t.Context(), "org", "repo", "none")
-	require.Error(t, err)
+	require.ErrorIs(t, err, vcs.ErrNoArchiveLink)
 }

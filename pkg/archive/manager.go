@@ -203,6 +203,10 @@ func (m *Manager) PostArchiveErrorMessage(ctx context.Context, pr vcs.PullReques
 	case errors.Is(cloneErr, context.Canceled):
 		message = interruptedMsg
 
+	case errors.Is(cloneErr, vcs.ErrNoArchiveLink):
+		message = "⚠️ The VCS answered the archive request without a usable download link.\n\n" +
+			"Retrying won't help. Check the kubechecks logs for details."
+
 	case hasHTTP && status == http.StatusNotFound:
 		message = fmt.Sprintf(
 			"⚠️ Repository archive not found (HTTP 404).\n\n"+

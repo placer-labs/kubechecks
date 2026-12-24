@@ -310,6 +310,9 @@ func isRetriableDownloadError(ctx context.Context, err error) bool {
 	if errors.As(err, &extErr) {
 		return false
 	}
+	if errors.Is(err, vcs.ErrNoArchiveLink) {
+		return false
+	}
 	var stale *staleLinkError
 	if errors.As(err, &stale) {
 		return true

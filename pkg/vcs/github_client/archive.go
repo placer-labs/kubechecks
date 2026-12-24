@@ -165,17 +165,30 @@ func (c *Client) archiveLink(ctx context.Context, owner, repo, sha string) (vcs.
 		return vcs.ArchiveLink{}, err
 	}
 	if u == nil || u.String() == "" {
-		return vcs.ArchiveLink{}, errors.New("GitHub answered the archive request without a download link")
+		return vcs.ArchiveLink{}, fmt.Errorf("GitHub answered the archive request without a redirect: %w", vcs.ErrNoArchiveLink)
 	}
 	// The Location may be relative (some proxies, GitHub Enterprise setups);
 	// resolve it against the request that got it.
+	var apiHost string
 	if resp != nil && resp.Response != nil && resp.Request != nil && resp.Request.URL != nil {
 		u = resp.Request.URL.ResolveReference(u)
+		apiHost = resp.Request.URL.Host
 	}
 	if u.Scheme == "" || u.Host == "" {
-		return vcs.ArchiveLink{}, fmt.Errorf("GitHub answered the archive request with an unusable download link (%q)", u.String())
+		return vcs.ArchiveLink{}, fmt.Errorf("GitHub answered the archive request with a link that has no host: %w", vcs.ErrNoArchiveLink)
 	}
-	return vcs.ArchiveLink{URL: u.String(), Signed: true}, nil
+	link := vcs.ArchiveLink{URL: u.String(), Signed: true}
+	// GitHub Enterprise without subdomain isolation serves the link from its
+	// own host (/_codeload/...). Send the token there, as an HTTP client
+	// following the redirect would; never to another host.
+	if u.Host == apiHost {
+		token, err := c.gitToken(ctx)
+		if err != nil {
+			return vcs.ArchiveLink{}, err
+		}
+		link.Headers = map[string]string{"Authorization": "Bearer " + token}
+	}
+	return link, nil
 }
 
 func (c *Client) GetPullRequestHeadSHA(ctx context.Context, pr vcs.PullRequest) (string, error) {

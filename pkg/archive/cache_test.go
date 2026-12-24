@@ -130,3 +130,19 @@ func TestCacheDoesNotRetryForbiddenUnsignedLink(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 1, hits)
 }
+
+// An answer without a usable link is tried once.
+func TestCacheDoesNotRetryMissingLink(t *testing.T) {
+	c, err := NewCache(Config{BaseDir: t.TempDir()})
+	require.NoError(t, err)
+	defer c.Shutdown()
+	c.retryDelay = time.Millisecond
+
+	var calls int
+	_, err = c.GetOrDownload(context.Background(), vcs.Archive{SHA: "deadbeef", Link: func(context.Context) (vcs.ArchiveLink, error) {
+		calls++
+		return vcs.ArchiveLink{}, vcs.ErrNoArchiveLink
+	}})
+	require.ErrorIs(t, err, vcs.ErrNoArchiveLink)
+	assert.Equal(t, 1, calls)
+}

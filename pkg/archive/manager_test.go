@@ -129,6 +129,13 @@ func TestPostArchiveErrorMessage(t *testing.T) {
 			wantMsgContains: []string{"503", "kubechecks replan"},
 		},
 		{
+			name:            "no usable link",
+			ctx:             func() context.Context { return context.Background() },
+			cloneErr:        fmt.Errorf("failed to get archive download link: %w", vcs.ErrNoArchiveLink),
+			wantMsgContains: []string{"without a usable download link", "kubechecks logs"},
+			wantMsgExcludes: []string{"kubechecks replan"},
+		},
+		{
 			name:            "link request 401",
 			ctx:             func() context.Context { return context.Background() },
 			cloneErr:        &vcs.StatusError{StatusCode: http.StatusUnauthorized, Err: errors.New("bad credentials")},

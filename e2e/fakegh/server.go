@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -102,6 +103,8 @@ type server struct {
 	user        string // login of the token's user
 	fixtures    *gitRepo
 	gitRoot     string // GIT_PROJECT_ROOT for git http-backend
+	// codeloadHost is where zipball links point; empty means the request's host.
+	codeloadHost string
 
 	mu       sync.Mutex
 	seq      int
@@ -314,7 +317,8 @@ func (s *server) getZipball(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	link := fmt.Sprintf("http://%s/_codeload/%s/%s/zip/%s?token=%s", r.Host, s.owner, s.repo, sha, codeloadToken(sha))
+	host := cmp.Or(s.codeloadHost, r.Host)
+	link := fmt.Sprintf("http://%s/_codeload/%s/%s/zip/%s?token=%s", host, s.owner, s.repo, sha, codeloadToken(sha))
 	http.Redirect(w, r, link, http.StatusFound)
 }
 

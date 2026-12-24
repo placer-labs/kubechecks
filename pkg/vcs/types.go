@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/zapier/kubechecks/pkg"
@@ -108,3 +109,7 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return e.Err.Error() }
 func (e *StatusError) Unwrap() error { return e.Err }
+
+// ErrNoArchiveLink marks a VCS answer that holds no usable download link.
+// Retrying gets the same answer, so it isn't retried.
+var ErrNoArchiveLink = errors.New("no usable archive download link")
