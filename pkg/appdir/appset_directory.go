@@ -86,23 +86,11 @@ func (d *AppSetDirectory) Union(other *AppSetDirectory) *AppSetDirectory {
 func (d *AppSetDirectory) ProcessAppSet(app v1alpha1.ApplicationSet) {
 	appName := app.GetName()
 
-	src := app.Spec.Template.Spec.GetSource()
-
-	// common data
-	srcPath := src.Path
 	d.AddAppSet(&app)
 
 	// handle extra helm paths
-	if helm := src.Helm; helm != nil {
-		for _, param := range helm.FileParameters {
-			path := filepath.Join(srcPath, param.Path)
-			d.AddFile(appName, path)
-		}
-
-		for _, valueFilePath := range helm.ValueFiles {
-			path := filepath.Join(srcPath, valueFilePath)
-			d.AddFile(appName, path)
-		}
+	for _, path := range helmFilePaths(app.Spec.Template.Spec.GetSource()) {
+		d.AddFile(appName, path)
 	}
 
 	// Register Git generator path patterns so that changes under those
@@ -316,21 +304,11 @@ func (d *AppSetDirectory) RemoveAppSet(app v1alpha1.ApplicationSet) {
 
 	// Clean up app from appSetDirs
 	sourcePath := appSetGetSourcePath(&app)
-	d.appSetDirs[sourcePath] = removeFromSlice[string](d.appSetDirs[sourcePath], app.Name, func(a, b string) bool { return a == b })
+	d.appSetDirs[sourcePath] = removeFirst(d.appSetDirs[sourcePath], app.Name)
 
 	// Clean up app from appSetFiles
-	src := app.Spec.Template.Spec.GetSource()
-	srcPath := src.Path
-	if helm := src.Helm; helm != nil {
-		for _, param := range helm.FileParameters {
-			path := filepath.Join(srcPath, param.Path)
-			d.appSetFiles[path] = removeFromSlice[string](d.appSetFiles[path], app.Name, func(a, b string) bool { return a == b })
-		}
-
-		for _, valueFilePath := range helm.ValueFiles {
-			path := filepath.Join(srcPath, valueFilePath)
-			d.appSetFiles[path] = removeFromSlice[string](d.appSetFiles[path], app.Name, func(a, b string) bool { return a == b })
-		}
+	for _, path := range helmFilePaths(app.Spec.Template.Spec.GetSource()) {
+		d.appSetFiles[path] = removeFirst(d.appSetFiles[path], app.Name)
 	}
 
 	// Clean up Git generator patterns
@@ -354,18 +332,17 @@ func (d *AppSetDirectory) unregisterGitGen(appName string, g *v1alpha1.GitGenera
 	if g == nil {
 		return
 	}
-	eq := func(a, b string) bool { return a == b }
 	for _, dir := range g.Directories {
 		if dir.Path == "" {
 			continue
 		}
-		d.appSetDirPatterns[dir.Path] = removeFromSlice[string](d.appSetDirPatterns[dir.Path], appName, eq)
+		d.appSetDirPatterns[dir.Path] = removeFirst(d.appSetDirPatterns[dir.Path], appName)
 	}
 	for _, f := range g.Files {
 		if f.Path == "" {
 			continue
 		}
-		d.appSetFilePatterns[f.Path] = removeFromSlice[string](d.appSetFilePatterns[f.Path], appName, eq)
+		d.appSetFilePatterns[f.Path] = removeFirst(d.appSetFilePatterns[f.Path], appName)
 	}
 }
 
