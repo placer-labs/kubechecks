@@ -177,3 +177,8 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+func TestConvertStateQueuedIsPending(t *testing.T) {
+	assert.Equal(t, gitlab.Pending, convertState(pkg.StateQueued))
+	assert.Equal(t, gitlab.Running, convertState(pkg.StateRunning))
+}
