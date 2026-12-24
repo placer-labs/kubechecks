@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -79,9 +80,12 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 	// collect all the possible files and directories that kustomize can contain
 	var filesOrDirectories []string
 	filesOrDirectories = append(filesOrDirectories, kust.Resources...)
-	filesOrDirectories = append(filesOrDirectories, kust.Generators...)
-	filesOrDirectories = append(filesOrDirectories, kust.Validators...)
-	filesOrDirectories = append(filesOrDirectories, kust.Transformers...)
+	// generators, validators and transformers may be inline YAML
+	for _, entry := range slices.Concat(kust.Generators, kust.Validators, kust.Transformers) {
+		if !strings.Contains(entry, "\n") {
+			filesOrDirectories = append(filesOrDirectories, entry)
+		}
+	}
 
 	var directories []string
 	directories = append(directories, kust.Components...)
@@ -110,9 +114,14 @@ func (p processor) processDir(sourceFS fs.FS, relBase string) (files, dirs []str
 			files = append(files, helm.ValuesFile)
 		}
 		files = append(files, helm.AdditionalValuesFiles...)
-		// a chart kept in the repository rather than pulled
+		// a chart kept in the repository rather than pulled; kustomize keeps
+		// one pinned to a repo and version under <name>-<version>
 		if helm.Name != "" {
-			plainPaths = append(plainPaths, filepath.Join(chartHome, helm.Name))
+			dir := helm.Name
+			if helm.Repo != "" && helm.Version != "" {
+				dir = helm.Name + "-" + helm.Version
+			}
+			plainPaths = append(plainPaths, filepath.Join(chartHome, dir))
 		}
 	}
 

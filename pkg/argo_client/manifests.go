@@ -621,7 +621,7 @@ func packageApp(
 		destAppDir := filepath.Join(destDir, appPath)
 
 		for index, valueFile := range source.Helm.ValueFiles {
-			if strings.HasPrefix(valueFile, "$") {
+			if isRefPath(valueFile, refsByName) {
 				relPath, err := processValueReference(ctx, source, valueFile, refsByName, repo, getRepo, destDir, destAppDir)
 				if err != nil {
 					return "", err
@@ -631,7 +631,9 @@ func packageApp(
 				continue
 			}
 
-			if strings.Contains(valueFile, "://") {
+			// URLs and env variables are resolved by the repo-server; a file
+			// named with variables inside the app directory is copied with it
+			if strings.Contains(valueFile, "://") || strings.HasPrefix(valueFile, "$") {
 				continue
 			}
 
@@ -650,12 +652,16 @@ func packageApp(
 		}
 
 		for index, param := range source.Helm.FileParameters {
-			if strings.HasPrefix(param.Path, "$") {
+			if isRefPath(param.Path, refsByName) {
 				relPath, err := processValueReference(ctx, source, param.Path, refsByName, repo, getRepo, destDir, destAppDir)
 				if err != nil {
 					return "", err
 				}
 				source.Helm.FileParameters[index].Path = relPath
+				continue
+			}
+			// resolved by the repo-server, as for value files
+			if strings.Contains(param.Path, "://") || strings.Contains(param.Path, "$") {
 				continue
 			}
 			if err := copyHelmFile(files, destDir, appPath, param.Path); err != nil {
@@ -705,7 +711,7 @@ func processValueReference(
 
 	ref, ok := refsByName[refName]
 	if !ok {
-		return "", errors.Wrap(err, "value file points at missing ref")
+		return "", fmt.Errorf("value file %q points at missing ref %q", valueFile, refName)
 	}
 
 	refRepo := repo
@@ -753,6 +759,17 @@ func ignoreValuesFileCopyError(source v1alpha1.ApplicationSource, valueFile stri
 
 var valueRef = regexp.MustCompile(`^\$([^/]+)/(.*)$`)
 var ErrInvalidSourceRef = errors.New("invalid value ref")
+
+// isRefPath reports whether file is a "$ref/path" naming one of refs. Argo CD
+// treats any other "$" in a path as an env variable.
+func isRefPath(file string, refs map[string]v1alpha1.ApplicationSource) bool {
+	name, _, err := splitRefFromPath(file)
+	if err != nil {
+		return false
+	}
+	_, ok := refs[name]
+	return ok
+}
 
 func splitRefFromPath(file string) (string, string, error) {
 	match := valueRef.FindStringSubmatch(file)

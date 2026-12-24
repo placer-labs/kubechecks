@@ -305,3 +305,66 @@ helmCharts:
 		assert.FileExists(t, filepath.Join(dir, rel))
 	}
 }
+
+// File parameters and value files that Argo CD resolves itself (URLs, env
+// variables, $names that are not refs) are left as they are; a $ref to a
+// missing source is an error.
+func TestPackageAppHelmPathsLeftToArgo(t *testing.T) {
+	f := newPackagingFixture(t)
+	writeTree(t, f.repo.Directory, map[string]string{
+		"app/Chart.yaml":             "apiVersion: v2\nname: a\nversion: 1.0.0\n",
+		"app/envs/myapp-values.yaml": "a: 1\n",
+	})
+	source := v1alpha1.ApplicationSource{Path: "app", Helm: &v1alpha1.ApplicationSourceHelm{
+		ValueFiles: []string{"envs/$ARGOCD_APP_NAME-values.yaml", "$ARGOCD_APP_NAME.yaml"},
+		FileParameters: []v1alpha1.HelmFileParameter{
+			{Name: "url", Path: "https://example.com/ca.pem"},
+			{Name: "env", Path: "certs/$ARGOCD_APP_NAME.pem"},
+			{Name: "envref", Path: "$ARGOCD_APP_NAMESPACE/ca.pem"},
+		},
+	}}
+	_, err := f.pack(t, source, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"envs/$ARGOCD_APP_NAME-values.yaml", "$ARGOCD_APP_NAME.yaml"}, source.Helm.ValueFiles)
+	assert.Equal(t, "$ARGOCD_APP_NAMESPACE/ca.pem", source.Helm.FileParameters[2].Path)
+}
+
+func TestProcessValueReferenceMissingRef(t *testing.T) {
+	_, err := processValueReference(context.Background(), v1alpha1.ApplicationSource{}, "$missing/values.yaml",
+		map[string]v1alpha1.ApplicationSource{}, nil, nil, t.TempDir(), t.TempDir())
+	require.ErrorContains(t, err, "missing")
+}
+
+// Inline generators, validators and transformers are YAML, not paths; a chart
+// pinned to a repo and version lives under chartHome/<name>-<version>.
+func TestPackageAppKustomizeInlineAndVersionedCharts(t *testing.T) {
+	f := newPackagingFixture(t)
+	writeTree(t, f.repo.Directory, map[string]string{
+		"app/kustomization.yaml": `resources:
+- cm.yaml
+generators:
+- |
+  apiVersion: builtin
+  kind: ConfigMapGenerator
+  metadata:
+    name: inline
+transformers:
+- |
+  apiVersion: builtin
+  kind: LabelTransformer
+  metadata:
+    name: inline
+helmGlobals:
+  chartHome: ../charts
+helmCharts:
+- name: redis
+  repo: https://charts.example.com
+  version: 17.0.0
+`,
+		"app/cm.yaml":                          "kind: ConfigMap\n",
+		"charts/redis-17.0.0/redis/Chart.yaml": "apiVersion: v2\nname: redis\nversion: 17.0.0\n",
+	})
+	dir, err := f.pack(t, v1alpha1.ApplicationSource{Path: "app"}, nil)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dir, "charts/redis-17.0.0/redis/Chart.yaml"))
+}
