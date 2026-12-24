@@ -171,12 +171,13 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 		ce.logger.Error().Caller().Err(err).Msg("could not get list of affected apps and appsets")
 	}
 	for _, appSet := range ce.affectedItems.ApplicationSets {
-		apps, err := ce.generator.GenerateApplicationSetApps(ctx, appSet, &ce.ctr, generator.PRContext{
+		apps, err := ce.generateAppSetApps(ctx, appSet, generator.PRContext{
 			RepoURL: ce.pullRequest.CloneURL,
 			HeadSHA: ce.pullRequest.SHA,
 		})
 		if err != nil {
-			ce.logger.Error().Caller().Err(err).Msg("could not generate apps from appSet")
+			ce.logger.Error().Caller().Err(err).Str("appset", appSet.Name).Msg("could not generate apps from appSet")
+			ce.appSetSpecFindings = append(ce.appSetSpecFindings, appSetErrorFinding(appSet, err))
 			continue
 		}
 
@@ -196,7 +197,7 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 		// PR and surface "added/removed/modified by AppSet" findings. PRs
 		// that add a values file for a new Application show up here even
 		// when the underlying helm-render diff is identical.
-		baseApps, baseErr := ce.generator.GenerateApplicationSetApps(ctx, appSet, &ce.ctr, generator.PRContext{})
+		baseApps, baseErr := ce.generateAppSetApps(ctx, appSet, generator.PRContext{})
 		if baseErr != nil {
 			ce.logger.Warn().Caller().Err(baseErr).Str("appset", appSet.Name).
 				Msg("could not generate base apps from appSet; spec diff will be skipped")
@@ -256,6 +257,61 @@ func (ce *CheckEvent) GenerateListOfAffectedApps(ctx context.Context, repo *git.
 	}
 
 	return err
+}
+
+// appSetPanicError is a panic recovered while generating an ApplicationSet's
+// applications.
+type appSetPanicError struct {
+	value any
+	stack []byte
+}
+
+func (e appSetPanicError) Error() string {
+	return fmt.Sprintf("panic: %v", e.value)
+}
+
+// generateAppSetApps runs the generator for one ApplicationSet. Generation is
+// delegated to Argo CD's library, so a panic in it becomes an error for that
+// ApplicationSet rather than ending the whole check.
+func (ce *CheckEvent) generateAppSetApps(ctx context.Context, appSet v1alpha1.ApplicationSet, pr generator.PRContext) (apps []v1alpha1.Application, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			stack := debug.Stack()
+			ce.logger.Error().Caller().Any("error", r).Str("appset", appSet.Name).
+				Str("stack", string(stack)).Msg("panic while generating apps from appSet")
+			apps, err = nil, appSetPanicError{value: r, stack: stack}
+		}
+	}()
+
+	return ce.generator.GenerateApplicationSetApps(ctx, appSet, &ce.ctr, pr)
+}
+
+// appSetErrorFinding reports an ApplicationSet whose applications could not be
+// generated in its own section of the PR comment. An unsupported generator is
+// a warning: it is a limit of kubechecks, not a problem with the PR.
+func appSetErrorFinding(appSet v1alpha1.ApplicationSet, err error) appSetSpecFinding {
+	section := appSet.Name
+	if appSet.Namespace != "" {
+		section = appSet.Namespace + "/" + section
+	}
+	f := appSetSpecFinding{
+		AppName:    section + " (ApplicationSet)",
+		AppSetName: appSet.Name,
+		Action:     "could not generate applications from",
+		Body:       fmt.Sprintf("```\n%s\n```", err),
+		State:      pkg.StateError,
+	}
+
+	if panicErr, ok := errors.AsType[appSetPanicError](err); ok {
+		f.Action = "panicked generating applications from"
+		f.Body = panicDetails("generating applications from this ApplicationSet", panicErr.value, panicErr.stack)
+		f.State = pkg.StatePanic
+	} else if unsupported, ok := errors.AsType[generator.UnsupportedGeneratorError](err); ok {
+		f.Action = fmt.Sprintf("unsupported %s generator in", unsupported.Generator)
+		f.Body = fmt.Sprintf("kubechecks cannot evaluate the %s generator, so the applications this ApplicationSet generates were not checked.", unsupported.Generator)
+		f.State = pkg.StateWarning
+	}
+	return f
 }
 
 func canonicalize(cloneURL string) (pkg.RepoURL, error) {
