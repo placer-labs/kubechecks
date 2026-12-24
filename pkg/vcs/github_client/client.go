@@ -33,6 +33,9 @@ type Client struct {
 	shurcoolClient *githubv4.Client
 	googleClient   *GClient
 	cfg            config.ServerConfig
+	// apiBaseURL is the REST API root, with a trailing slash, as go-github
+	// normalized it. Empty means github.com.
+	apiBaseURL string
 
 	// appTokenSource is set when the client is authenticated as a GitHub App. It is used
 	// by GetAuthHeaders to fetch a fresh installation token for archive downloads, since
@@ -58,6 +61,34 @@ type GClient struct {
 	Issues       IssuesServices
 }
 
+// newAPIClients creates the REST and GraphQL clients. GitHub Enterprise needs
+// both the base and upload URLs; otherwise github.com is used.
+func newAPIClients(cfg config.ServerConfig, httpClient *http.Client) (*github.Client, *githubv4.Client, error) {
+	if cfg.VcsBaseUrl == "" || cfg.VcsUploadUrl == "" {
+		rest, err := github.NewClient(github.WithHTTPClient(httpClient))
+		if err != nil {
+			return nil, nil, errors.Wrap(err, "failed to create github client")
+		}
+		return rest, githubv4.NewClient(httpClient), nil
+	}
+
+	rest, err := github.NewClient(github.WithHTTPClient(httpClient), github.WithEnterpriseURLs(cfg.VcsBaseUrl, cfg.VcsUploadUrl))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "failed to create github enterprise client")
+	}
+	return rest, githubv4.NewEnterpriseClient(graphqlURL(rest.BaseURL()), httpClient), nil
+}
+
+// graphqlURL derives the GraphQL endpoint from a normalized REST base URL:
+// https://HOST/api/v3/ serves GraphQL at https://HOST/api/graphql, and an
+// api.HOST base (GHE.com) at https://api.HOST/graphql.
+func graphqlURL(restBase string) string {
+	if host, ok := strings.CutSuffix(restBase, "api/v3/"); ok {
+		return host + "api/graphql"
+	}
+	return restBase + "graphql"
+}
+
 // CreateGithubClient creates a new GitHub client using the auth token provided
 func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, error) {
 	ctx, span := tracer.Start(ctx, "CreateGithubClient")
@@ -74,22 +105,9 @@ func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 		return nil, errors.Wrap(err, "failed to create github http client")
 	}
 
-	githubUrl := cfg.VcsBaseUrl
-	githubUploadUrl := cfg.VcsUploadUrl
-	// we need both urls to be set for github enterprise
-	if githubUrl == "" || githubUploadUrl == "" {
-		googleClient, err = github.NewClient(github.WithHTTPClient(githubClient))
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to create github client")
-		}
-
-		shurcoolClient = githubv4.NewClient(githubClient)
-	} else {
-		googleClient, err = github.NewClient(github.WithHTTPClient(githubClient), github.WithEnterpriseURLs(githubUrl, githubUploadUrl))
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to create github enterprise client")
-		}
-		shurcoolClient = githubv4.NewEnterpriseClient(githubUrl, githubClient)
+	googleClient, shurcoolClient, err = newAPIClients(cfg, githubClient)
+	if err != nil {
+		return nil, err
 	}
 
 	client := &Client{
@@ -100,6 +118,7 @@ func CreateGithubClient(ctx context.Context, cfg config.ServerConfig) (*Client, 
 			Issues:       IssuesService{googleClient.Issues},
 		},
 		shurcoolClient: shurcoolClient,
+		apiBaseURL:     googleClient.BaseURL(),
 		username:       cfg.VcsUsername,
 		email:          cfg.VcsEmail,
 	}
