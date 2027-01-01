@@ -287,7 +287,7 @@ require (
 	github.com/olekukonko/cat v0.0.0-20250911104152-50322a0618f6 // indirect
 	github.com/olekukonko/errors v1.2.0 // indirect
 	github.com/olekukonko/ll v0.1.10 // indirect
-	github.com/open-policy-agent/opa v1.23.2 // indirect
+	github.com/open-policy-agent/opa v1.23.3 // indirect
 	github.com/owenrumney/go-sarif/v2 v2.3.3 // indirect
 	github.com/patrickmn/go-cache v2.1.1-0.20191004192108-46f407853014+incompatible // indirect
 	github.com/pb33f/go-yaml v0.1.1 // indirect
